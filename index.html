@@ -272,7 +272,7 @@ body:not(.minimum) .minimum-only,.minimum .profile-only,body:not(.point) .point-
   </div>
   <div class="scroll">
     <table aria-label="Selected model session metrics">
-      <thead><tr class="minimum-only"><th>Mode</th><th>SLO</th><th>Placement</th><th>TOPS</th><th>DRAM GB</th><th>DRAM GB/s</th><th>NoC GB/s</th><th>Flash GB/s</th><th>Score</th><th>TTFT</th><th>Gap ms</th><th>Tokens/s</th><th>Active</th><th>vs Mac</th></tr>
+      <thead><tr class="minimum-only"><th>Mode</th><th>SLO</th><th>Placement</th><th>TOPS</th><th>DRAM GB</th><th>DRAM GB/s</th><th>NoC GB/s</th><th>Flash GB/s</th><th>Score</th><th>TTFT</th><th>Max TBT (ms)</th><th>Tokens/s</th><th>Active</th><th>vs Mac</th></tr>
       <tr class="profile-only"><th>Mode</th><th>SLO</th><th>Placement</th><th>First TTFT</th><th>Last TTFT</th><th>Peak KV</th><th>Active time</th><th>Wall time</th><th>Speedup vs Mac</th><th>Min TOPS</th></tr></thead>
       <tbody id="details"></tbody>
     </table>
@@ -292,7 +292,7 @@ body:not(.minimum) .minimum-only,.minimum .profile-only,body:not(.point) .point-
       <div id="resource-tabs" role="group" aria-label="Phase for utilization breakdown">
         <button data-phase="prefill" aria-pressed="true">Prefill</button>
         <button data-phase="decode" aria-pressed="false">Decode</button>
-        <button data-phase="gap" aria-pressed="false">Worst token gap</button>
+        <button data-phase="gap" aria-pressed="false">Max TBT</button>
       </div>
     </div>
     <p class="note" id="resource-caption"></p>
@@ -326,7 +326,7 @@ body:not(.minimum) .minimum-only,.minimum .profile-only,body:not(.point) .point-
     <p class="note">At each TOPS level, these options omit designs that use at least as much of every memory resource and more of at least one than another passing option in that mode.</p>
     <div class="scroll">
       <table aria-label="Passing design options">
-        <thead><tr><th>Mode</th><th>Placement</th><th>TOPS</th><th>DRAM GB</th><th>DRAM GB/s</th><th>NoC GB/s</th><th>Flash GB/s</th><th>Score</th><th>TTFT</th><th>Gap ms</th><th>Tokens/s</th><th>Active</th><th>vs Mac</th></tr></thead>
+        <thead><tr><th>Mode</th><th>Placement</th><th>TOPS</th><th>DRAM GB</th><th>DRAM GB/s</th><th>NoC GB/s</th><th>Flash GB/s</th><th>Score</th><th>TTFT</th><th>Max TBT (ms)</th><th>Tokens/s</th><th>Active</th><th>vs Mac</th></tr></thead>
         <tbody id="options"></tbody>
       </table>
     </div>
@@ -349,11 +349,11 @@ body:not(.minimum) .minimum-only,.minimum .profile-only,body:not(.point) .point-
 </details>
 <details class="box">
   <summary>How to interpret these estimates</summary>
-  <p>The tightest SLO uses the largest fraction of its time budget. We compare worst TTFT with the slowest turn’s mean token interval for user targets, or with the worst token gap for preset targets. A preset without a TTFT limit uses the gap alone. The bound names the resource responsible for the most limiting time on that metric. Thunderbolt includes both transfer directions and link startup.</p>
+  <p>The tightest SLO uses the largest fraction of its time budget. We compare worst TTFT with the slowest turn’s mean token interval for user targets, or with Max TBT for preset targets. A preset without a TTFT limit uses Max TBT alone. The bound names the resource responsible for the most limiting time on that metric. Thunderbolt includes both transfer directions and link startup.</p>
   <p class="minimum-only" id="formula"></p>
   <p class="minimum-only">The score ranks five resource requirements. Silicon cost, power and area are outside the model. Each model and benchmark gets its own design. A Mac-only pass requires no card. Flash rates above the baseline require a faster implementation. With warm weights, even the lowest sampled flash rate may suffice.</p>
   <p>Each phase independently places attention and KV, dense or shared FFNs, routed experts, token embeddings, hash tables and the head with sampling. Only groups present in the model are assigned. A split can move just one of them in one phase. The card can gather hash rows from SLC or pinned DRAM and return the packed rows over Thunderbolt. Small random flash reads may be slower than the model’s bandwidth estimate.</p>
-  <p>The guide checks the worst token gap and, where defined, time to first token (TTFT). User targets check TTFT and mean decode rate on each turn. Brief stalls can therefore fail the guide even when the user rate passes.</p>
+  <p>Max TBT is the longest time between consecutive generated tokens across all turns. The guide checks Max TBT and, where defined, time to first token (TTFT). User targets check TTFT and mean decode rate on each turn. Brief stalls can therefore fail the guide even when the user rate passes.</p>
   <p>For each prompt, reusable tokens equal the target hit fraction times the prompt length, rounded down and capped by available history. Only the prefix is available initially. Later turns exclude the new user input and the previous reply’s final token. AgentX starts with zero reuse. The “All eligible tokens” setting assumes the entire eligible history is cached, an optimistic sensitivity test. Cold weights require a cache fill and space for flash read credits.</p>
   <p>Guide duty is the target time spent decoding a reply divided by that time plus think time. Guide confidence tiers describe the workload source. Tier A uses published targets, B uses benchmark or trace statistics, and C relies on more inferred parameters.</p>
   <p id="context"></p>
@@ -466,7 +466,7 @@ byId("context").textContent = "The default context limit is " + number(data.cont
   " tokens. A modeled fit does not establish that a released model supports that window.";
 
 // Each design point stores the five resource values in axis order, then
-// placement, worst TTFT, slowest turn rate, worst gap, active seconds and score.
+// placement, worst TTFT, slowest turn rate, Max TBT, active seconds and score.
 const {design} = data;
 const axes = ["tops","dram_gb","dram_gb_s","noc_gb_s","flash_gb_s"];
 const controls = axes.map(k => byId("cap-" + k));
@@ -549,7 +549,7 @@ function designCell({state,point}, j, mac, i) {
   const performance = `<div class="design-time">${badge(state)}
     ${designMetric(point[6] * 1000,ttftLimit(p),"ms TTFT")}
     ${designMetric(point[7],guide() ? null : userRate,"tok/s",true)}
-    ${guide() ? designMetric(point[8],p.tbt_ms,"ms gap") : ""}
+    ${designMetric(point[8],guide() ? p.tbt_ms : null,"ms Max TBT")}
     ${point[5] && gain && state === "Pass" ? "<b>" + fmt(gain) + "×</b>" : ""}</div>`;
   if (j === 3) return `<span class="winner">${modes[modeOf(point[5])]}</span> ` +
     (state === "Pass" ? (point[5] ? " · Score " + fmt(point[10]) : " · No card") : "") + performance;
@@ -608,7 +608,7 @@ function renderDesignDetail() {
 }
 byId("alternatives").ontoggle = () => { if (minimum && byId("alternatives").open) renderDesignDetail(); };
 
-// A result contains policy, first/last/worst TTFT (s), gap (ms), slowest
+// A result contains policy, first/last/worst TTFT (s), Max TBT (ms), slowest
 // turn rate, active/wall time (s), peak KV (GB) and two pass flags.
 const guide = () => target.value === "guide";
 const passes = row => row && row[guide() ? 9 : 10];
@@ -650,7 +650,7 @@ function counts(entries) {
 }
 const ttftLimit = p => guide() ? p.ttft_ms : data.target.ttft_s * 1000;
 const ttftGoal = p => ttftLimit(p) == null ? "No limit" : "≤ " + number(ttftLimit(p)) + " ms";
-const decodeGoal = p => guide() ? "Gap ≤ " + number(p.tbt_ms) + " ms" : "≥ " + number(userRate) + " tokens/s";
+const decodeGoal = p => guide() ? "Max TBT ≤ " + number(p.tbt_ms) + " ms" : "≥ " + number(userRate) + " tokens/s";
 
 function renderSession(p) {
   const hw = pointMode ? pointConfig() : profiles[profile.value];
@@ -674,7 +674,7 @@ function renderSession(p) {
     ? "The first turn has no prefix reuse. " : "") +
     (reuse.value === "full" ? "Optimistic case with all eligible history cached. " : "") +
     number(p.fresh_tokens) + " tokens run through prefill across this session. " +
-    (guide() ? "Each turn must satisfy the token gap limit and any TTFT limit." :
+    (guide() ? "Each turn must satisfy the Max TBT limit and any TTFT limit." :
                "Each turn must satisfy both the TTFT and mean decode rate targets.");
 }
 
@@ -687,7 +687,7 @@ function profileCell(row, j, mac, i) {
   return winner + `<div class="design-time">${badge(status(row))}
     ${designMetric(row[3]*1000,ttftLimit(p),"ms TTFT")}
     ${designMetric(row[5],guide() ? null : userRate,"tok/s",true)}
-    ${designMetric(row[4],guide() ? p.tbt_ms : null,"ms gap")} ${gain}</div>` + split;
+    ${designMetric(row[4],guide() ? p.tbt_ms : null,"ms Max TBT")} ${gain}</div>` + split;
 }
 function renderDetail() {
   document.querySelectorAll("#compare tbody tr").forEach((tr, i) => tr.classList.toggle("selected", i === model.selectedIndex));
@@ -983,7 +983,7 @@ function timingBound(timing, preset, target) {
   const first = ttft == null ? 0 : timing.prefill.seconds / ttft;
   const next = target ? timing.decode.seconds * target.tokens_s : timing.gap.seconds * 1000 / preset.tbt_ms;
   const phase = first >= next ? timing.prefill : target ? timing.decode : timing.gap;
-  const metric = first >= next ? "TTFT" : target ? "Tokens/s" : "Token gap";
+  const metric = first >= next ? "TTFT" : target ? "Tokens/s" : "Max TBT";
 
   // Stage maxima have already removed overlapping work. Both transfer
   // directions and link startup consume time on the same Thunderbolt link.
@@ -1323,7 +1323,7 @@ function renderUtilization() {
   byId("resource-caption").textContent = {
     prefill:"Worst first-token latency, including launch, any cold fill, input transfers and the first sample.",
     decode:"Mean time per token on the slowest turn, including any handoff before token two. This is the interval behind the user target.",
-    gap:"Longest individual interval after token one, including handoff if it falls before token two. The preset guide checks this gap."
+    gap:"Longest individual interval after token one, including handoff if it falls before token two. The preset guide checks Max TBT."
   }[key];
   const rows = Object.entries(resourceNames).filter(([k]) =>
     resourceGroup().some(r => r[key]?.resource_s[k] > 0)).map(([k,label]) => [label, r => {
@@ -1359,7 +1359,7 @@ function renderResources() {
   resourceTable("bottlenecks","Phase",[
     ["Prefill<br><small>Worst TTFT</small>", r => intervalCell(r,"prefill")],
     ["Decode<br><small>Slowest mean</small>", r => intervalCell(r,"decode")],
-    ["Token gap<br><small>Worst interval</small>", r => intervalCell(r,"gap")]
+    ["Max TBT<br><small>Worst interval</small>", r => intervalCell(r,"gap")]
   ],true);
   renderUtilization();
   byId("reserves").textContent = "Reserved outside these budgets · Mac " +
