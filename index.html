@@ -16,13 +16,14 @@ h1,h2,p,dl{margin:0}
 h1{font-size:clamp(24px,3.2vw,34px);line-height:1.2;margin:4px 0;letter-spacing:-.04em}
 h2,summary{font-size:17px;font-weight:650;letter-spacing:-.015em}
 p,dt{color:var(--muted)}
-button,select{font:inherit;color:inherit;cursor:pointer;background:white;border:1px solid #aec0cd;border-radius:6px;padding:7px 10px}
+button,select,input{font:inherit;color:inherit;cursor:pointer;background:white;border:1px solid #aec0cd;border-radius:6px;padding:7px 10px}
 button{font-weight:600;color:var(--card)}
 :focus-visible{outline:3px solid #1485bd;outline-offset:2px}
 button:hover,select:hover{border-color:var(--card)}
 .controls{display:grid;grid-template-columns:1.65fr 1.35fr .72fr .82fr 1.2fr 1fr;gap:12px;margin:20px 0 10px}
 label{font-weight:600;font-size:12px;min-width:0}
-select{width:100%;margin-top:4px;font-size:14px;font-weight:500}
+input{cursor:text}
+select,input{width:100%;margin-top:4px;font-size:14px;font-weight:500}
 #tops{background:var(--ink);border-color:var(--ink);color:white}
 #spec,.note{font-size:13px}
 section,details{margin-top:20px}
@@ -92,6 +93,18 @@ body:not(.minimum) .minimum-only,.minimum .profile-only,body:not(.point) .point-
 #views button{border:none;color:var(--muted);background:none}
 #views button[aria-pressed="true"]{background:var(--ink);color:white}
 .minimum .controls,.point .controls{grid-template-columns:1.7fr .85fr 1.2fr 1fr;max-width:960px;margin-top:12px}
+#target-editor{display:flex;align-items:end;gap:10px;grid-column:span 3}
+#target-editor label{flex:1;min-width:0;color:var(--card)}
+#target-editor input{border-color:#68a49c;background:#f7fffc;color:var(--ink);font-weight:600}
+#target-editor input[aria-invalid=true]{border-color:var(--miss);background:#fff6ee}
+#target-editor button{font-size:13px;height:36px}
+#target-error{font-size:13px;color:var(--miss);margin-bottom:8px}
+#search-status{padding:20px 0;font-weight:600;color:var(--card)}
+button:disabled{opacity:.55;cursor:wait}
+@media(min-width:1091px){
+ .point.editing .controls,.minimum.editing .controls{grid-template-columns:1.6fr .77fr 1.02fr .92fr minmax(355px,2fr);max-width:none}
+ .point #target-editor,.minimum #target-editor{grid-column:auto}
+}
 #limits{display:grid;grid-template-columns:repeat(5,minmax(110px,1fr)) auto;gap:12px;align-items:end;margin:10px 0}
 #limits button{height:36px;font-size:13px}
 .design-time,.design-spec{display:flex;align-items:center;flex-wrap:wrap;gap:3px 9px}
@@ -120,7 +133,9 @@ body:not(.minimum) .minimum-only,.minimum .profile-only,body:not(.point) .point-
 }
 @media(max-width:515px){
  dl,.controls,.minimum .controls,.point .controls,#limits{grid-template-columns:1fr 1fr}
- .minimum .controls label:last-child{grid-column:span 2}
+ .controls #target-editor{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}
+ .controls #target-editor label{grid-column:span 1}
+ #reset-targets{grid-column:1/-1}
  #compare tbody th{max-width:105px;min-width:94px}
  #compare tbody td:nth-child(n+3){min-width:210px}
  #views button{font-size:12px}
@@ -228,7 +243,14 @@ body:not(.minimum) .minimum-only,.minimum .profile-only,body:not(.point) .point-
   <label>Card weights<select id="weights"><option value="warm">Warm</option><option value="cold">Cold</option></select></label>
   <label>KV reuse<select id="history"><option value="preset">Preset hit rate</option><option value="full">All eligible tokens</option></select></label>
   <label>SLO targets<select id="target"><option value="guide">Preset guide</option><option value="user">User targets</option></select></label>
+  <form id="target-editor" aria-label="User targets" hidden novalidate>
+    <label>Max TTFT (ms)<input id="target-ttft" type="number" inputmode="decimal" min="0" step="any" required aria-describedby="target-error"></label>
+    <label>Min tokens/s<input id="target-rate" type="number" inputmode="decimal" min="0" step="any" required aria-describedby="target-error"></label>
+    <button type="submit" hidden>Apply targets</button>
+    <button type="button" id="reset-targets">Reset targets</button>
+  </form>
 </div>
+<p role="alert" id="target-error" hidden>Enter positive numbers for both targets. Results still use the last valid targets.</p>
 <div id="limits" class="point-only">
   <label>Card TOPS<select id="cap-tops"></select></label>
   <label>3D DRAM · GB<select id="cap-dram_gb"></select></label>
@@ -243,6 +265,8 @@ body:not(.minimum) .minimum-only,.minimum .profile-only,body:not(.point) .point-
   <p id="goal" aria-live="polite"></p>
   <p id="reuse" class="note"></p>
 </section>
+<p id="search-status" role="status" hidden></p>
+<div id="results">
 <section>
   <div class="row">
     <h2 class="profile-only named-only">Model comparison</h2>
@@ -347,6 +371,7 @@ body:not(.minimum) .minimum-only,.minimum .profile-only,body:not(.point) .point-
     </table>
   </div>
 </details>
+</div>
 <details class="box">
   <summary>How to interpret these estimates</summary>
   <p>The tightest SLO uses the largest fraction of its time budget. We compare worst TTFT with the slowest turn’s mean token interval for user targets, or with Max TBT for preset targets. A preset without a TTFT limit uses Max TBT alone. The bound names the resource responsible for the most limiting time on that metric. Thunderbolt includes both transfer directions and link startup.</p>
@@ -383,7 +408,6 @@ const byId = id => document.getElementById(id);
 const {rates, profiles, models, policies, hardware} = data;
 let presets = data.presets.preset;
 const reuse = byId("history");
-const userRate = data.target.tokens_s;
 byId("system").textContent = hardware.mac.name + " · " + hardware.mac.reserved_gb +
   " GB reserved · " + hardware.link.name + " · One user";
 const modes = ["Mac only", "Card only", "Best Split", "Best Overall"];
@@ -510,7 +534,8 @@ if (design) {
   byId("formula").textContent = "Score = " + formula + ". The grid contains " + number(size) +
     " configurations. Minimum hardware allows a different design for every model and mode.";
 }
-const designRows = id => design.rows[reuse.value][id][weights.value][target.value];
+const designRows = id => customTarget() ? searches.get(id).rows
+  : design.rows[reuse.value][id][weights.value][target.value];
 function chooseDesign({points,miss}) {
   if (points.length) return {state:"Pass", point:points[0]};
   return miss ? {state:"Miss", point:miss} : {state:"No fit"};
@@ -524,7 +549,7 @@ function overallDesign(selected, p) {
   if (!misses.length) return {state:"No fit"};
   const load = ({point:x}) => guide()
     ? Math.max(p.ttft_ms == null ? 0 : x[6] / (p.ttft_ms / 1000), x[8] / p.tbt_ms)
-    : Math.max(x[6] / data.target.ttft_s, userRate / x[7]);
+    : Math.max(x[6] / data.target.ttft_s, data.target.tokens_s / x[7]);
   return misses.sort((a,b) => load(a)-load(b) || active(a)-active(b) || score(a)-score(b))[0];
 }
 function selectDesigns(entry, p) {
@@ -548,7 +573,7 @@ function designCell({state,point}, j, mac, i) {
   const p = presets[preset.value];
   const performance = `<div class="design-time">${badge(state)}
     ${designMetric(point[6] * 1000,ttftLimit(p),"ms TTFT")}
-    ${designMetric(point[7],guide() ? null : userRate,"tok/s",true)}
+    ${designMetric(point[7],guide() ? null : data.target.tokens_s,"tok/s",true)}
     ${designMetric(point[8],guide() ? p.tbt_ms : null,"ms Max TBT")}
     ${point[5] && gain && state === "Pass" ? "<b>" + fmt(gain) + "×</b>" : ""}</div>`;
   if (j === 3) return `<span class="winner">${modes[modeOf(point[5])]}</span> ` +
@@ -593,6 +618,7 @@ function designMetrics(point, state, mac) {
   return cells.map((value,k) => (k ? "<td>" : '<td class="route">') + value + "</td>").join("");
 }
 function renderDesignDetail() {
+  if (customTarget() && !searchReady(preset.value)) return;
   const source = designRows(preset.value)[model.selectedIndex];
   const selected = selectDesigns(source,presets[preset.value]);
   renderOwners(selected[2].point?.[5], selected[3].point?.[5],
@@ -602,6 +628,11 @@ function renderDesignDetail() {
     `<tr>${detailLabel(j,point?.[5])}<td>${badge(state)}</td>` +
     designMetrics(point,state,mac) + "</tr>").join("");
   if (!byId("alternatives").open) return;
+  if (customTarget() && !searches.get(preset.value).frontiers.has(model.selectedIndex)) {
+    byId("options").innerHTML = '<tr><td colspan="13">Finding passing alternatives…</td></tr>';
+    scheduleSearch();
+    return;
+  }
   const options = source.slice(0,3).map(({points}, j) => !j ? "" : points.map(point =>
     `<tr><td>${modes[j]}</td>` + designMetrics(point,"Pass",mac) + "</tr>").join("")).join("");
   byId("options").innerHTML = options || '<tr><td colspan="13">No passing card designs in the sweep.</td></tr>';
@@ -622,13 +653,19 @@ function cachedAssignments(code,i) {
   if (!sides.has(key)) sides.set(key,phaseAssignments(code,i));
   return sides.get(key);
 }
+function selectedConfig(index) {
+  return pointMode ? pointConfig(index) :
+    {...profiles[profile.value], tops:rates[index ?? tops.selectedIndex], flash_gb_s:data.flash_bw};
+}
 function rows(id = preset.value, index = pointMode ? controls[0].selectedIndex : tops.selectedIndex) {
-  if (pointMode) {
-    const key = [reuse.value, weights.value, target.value, ...controls.slice(1).map(el => el.value)].join(",");
+  if (replaySelection()) {
+    const cfg = selectedConfig(index);
+    const key = [reuse.value,weights.value,target.value,data.target.ttft_s,data.target.tokens_s,
+                 ...axes.slice(1).map(k => cfg[k])].join(",");
     if (key !== selectionKey) { selectionKey = key; exactRows.clear(); firstRates.clear(); }
     const sample = id + "," + index;
     if (!exactRows.has(sample))
-      exactRows.set(sample, pointRows(data,id,reuse.value,pointConfig(index),weights.value === "cold",guide(),cachedAssignments));
+      exactRows.set(sample, pointRows(data,id,reuse.value,cfg,weights.value === "cold",guide(),cachedAssignments));
     return exactRows.get(sample);
   }
   return data.results[reuse.value][id][profile.value][weights.value].map(byRate => {
@@ -641,7 +678,7 @@ function rows(id = preset.value, index = pointMode ? controls[0].selectedIndex :
 function pointThresholds() {
   const id = preset.value;
   if (!firstRates.has(id))
-    firstRates.set(id,firstPassingRates(data,id,reuse.value,pointConfig(),weights.value === "cold",
+    firstRates.set(id,firstPassingRates(data,id,reuse.value,selectedConfig(),weights.value === "cold",
                                        guide(),cachedAssignments,rows()));
   return firstRates.get(id);
 }
@@ -650,7 +687,7 @@ function counts(entries) {
 }
 const ttftLimit = p => guide() ? p.ttft_ms : data.target.ttft_s * 1000;
 const ttftGoal = p => ttftLimit(p) == null ? "No limit" : "≤ " + number(ttftLimit(p)) + " ms";
-const decodeGoal = p => guide() ? "Max TBT ≤ " + number(p.tbt_ms) + " ms" : "≥ " + number(userRate) + " tokens/s";
+const decodeGoal = p => guide() ? "Max TBT ≤ " + number(p.tbt_ms) + " ms" : "≥ " + number(data.target.tokens_s) + " tokens/s";
 
 function renderSession(p) {
   const hw = pointMode ? pointConfig() : profiles[profile.value];
@@ -686,7 +723,7 @@ function profileCell(row, j, mac, i) {
   const split = j === 2 ? '<div class="route">' + route(row[0],i) + "</div>" : "";
   return winner + `<div class="design-time">${badge(status(row))}
     ${designMetric(row[3]*1000,ttftLimit(p),"ms TTFT")}
-    ${designMetric(row[5],guide() ? null : userRate,"tok/s",true)}
+    ${designMetric(row[5],guide() ? null : data.target.tokens_s,"tok/s",true)}
     ${designMetric(row[4],guide() ? p.tbt_ms : null,"ms Max TBT")} ${gain}</div>` + split;
 }
 function renderDetail() {
@@ -707,7 +744,7 @@ function renderDetail() {
     if (!row) return `<tr>${label}<td colspan="8"></td></tr>`;
     const gain = entry[0] ? fmt(entry[0][6] / row[6]) + "×" : "—";
     const needsCard = j > 0 && !(j === 3 && passes(entry[0]));
-    const first = needsCard && (pointMode ? rates[pointThresholds()[model.selectedIndex][j]] :
+    const first = needsCard && (replaySelection() ? rates[pointThresholds()[model.selectedIndex][j]] :
       rates.find((_, i) => passes(rows(preset.value, i)[model.selectedIndex][j])));
     const cells = [route(row[0],model.selectedIndex), millis(row[1]), millis(row[2]), fmt(row[8]) + " GB",
                    seconds(row[6]), seconds(row[7]), gain, needsCard ? first ? number(first) : "None" : "—"];
@@ -715,6 +752,11 @@ function renderDetail() {
   }).join("");
 }
 function totalsByCompute(samples) {
+  if (customTarget()) {
+    const entries = designRows(preset.value);
+    return samples.map((_,i) => modes.map((_,j) => entries.filter(entry => j === 3
+      ? entry.some(mode => mode.firstRate <= i) : entry[j].firstRate <= i).length));
+  }
   const totals = new Map(samples.map(rate => [rate, [0,0,0,0]]));
   for (const entry of designRows(preset.value)) {
     const macPass = entry[0].points.length > 0;
@@ -735,7 +777,7 @@ function totalsByCompute(samples) {
 function renderSweep() {
   const samples = minimum ? design.axes.tops : rates;
   const selected = minimum ? -1 : pointMode ? controls[0].selectedIndex : tops.selectedIndex;
-  const totals = minimum ? totalsByCompute(samples) : samples.map((rate, i) => pointMode ?
+  const totals = minimum ? totalsByCompute(samples) : samples.map((rate, i) => replaySelection() ?
     modes.map((_, j) => pointThresholds().filter(first => first[j] <= i).length) : counts(rows(preset.value, i)));
   const rgb = ["44,104,157", "15,155,125", "111,87,185", "29,89,141"];
   document.querySelector("#sweep table").innerHTML = "<thead><tr><th>TOPS</th>" +
@@ -747,7 +789,8 @@ function renderSweep() {
 }
 function renderOverview() {
   byId("overview").innerHTML = Object.entries(presets).map(([key, p], i) => {
-    const passes = minimum ? designCounts(designs(key)) : counts(rows(key));
+    const passes = minimum && customTarget() && !searchReady(key) ? Array(4).fill("…") :
+      minimum ? designCounts(designs(key)) : counts(rows(key));
     const values = [p.turns, number(p.last_prompt), ttftGoal(p), decodeGoal(p), ...passes];
     return `<tr class="${key === preset.value ? "selected" : ""}"><th scope="row"><button class="link" data-index="${i}">${esc(key)}</button></th>` +
       values.map(value => "<td>" + value + "</td>").join("") + "</tr>";
@@ -756,7 +799,11 @@ function renderOverview() {
 function render() {
   presets = data.presets[reuse.value];
   const p = presets[preset.value];
+  editor.hidden = guide();
+  document.body.classList.toggle("editing",!guide());
+  byId("target-error").hidden = guide() || !editor.querySelector('[aria-invalid="true"]');
   renderSession(p);
+  if (updateSearch()) return;
   const entries = minimum ? designs(preset.value) : rows();
   breakdowns = entries.map(resourceEntries);
   renderTable(entries,minimum ? designCounts(entries) : counts(entries),minimum ? designCell : profileCell);
@@ -821,7 +868,7 @@ function exportMinimum() {
 }
 byId("download").addEventListener("click", () => {
   if (minimum) return exportMinimum();
-  const cfg = pointMode ? pointConfig() : {...profiles[profile.value], tops:rates[tops.selectedIndex], flash_gb_s:data.flash_bw};
+  const cfg = selectedConfig();
   const label = pointMode ? "design-point" : profile.value;
   const table = [["preset","profile",...axes,"weights","reuse","target","model","mode","status",...placementColumns,"first_ttft_s",
                   "last_ttft_s","max_ttft_s","max_gap_ms","min_turn_tokens_s","active_s","wall_s","peak_kv_gb","active_speedup_vs_mac",...resourceColumns]];
@@ -833,6 +880,11 @@ byId("download").addEventListener("click", () => {
   saveTable(table,[preset.value,label,...axes.map(key => cfg[key]),weights.value,reuse.value,target.value]);
 });
 function saveTable(table, name) {
+  const p = presets[preset.value];
+  table[0].push("ttft_limit_ms","min_tokens_s","max_tbt_limit_ms");
+  for (const row of table.slice(1))
+    row.push(ttftLimit(p) ?? "",guide() ? "" : data.target.tokens_s,guide() ? p.tbt_ms : "");
+  if (customTarget()) name.push(ttftLimit(p)+"ms",data.target.tokens_s+"tps");
   const cell = value => '"' + String(value).replaceAll('"','""') + '"';
   const csv = table.map(row => row.map(cell).join(",")).join("\r\n");
   const link = document.createElement("a");
@@ -1014,12 +1066,51 @@ function memoryAllocation(traces, hardware, flashTB, i, plan, sides, config, col
   };
 }
 
+// Attention varies by token, but is shared by every plan with the same
+// attention owner. Only the first interval can pay for a KV handoff.
+function attentionTimes(hardware, cfg, work, mac) {
+  const dev = mac ? hardware.mac : hardware.card;
+  const ops = (mac ? dev.tops : cfg.tops) * dev.compute_efficiency;
+  const bw = mac ? dev.memory_gb_s * dev.memory_efficiency
+    : Math.min(cfg.dram_gb_s * dev.memory_efficiency, cfg.noc_gb_s);
+  return work.attention.map(([prompt, reply]) => {
+    let pre = 0, total = 0, first, rest = -Infinity;
+    for (const [count,m,b,dm,db] of prompt)
+      for (let j=0; j<count; j++)
+        pre += Math.max(2e-12*(m+j*dm)/ops, 1e-9*(b+j*db)/bw);
+    for (const [count,m,b,dm,db] of reply) {
+      for (let j=0; j<count; j++) {
+        const step = Math.max(2e-12*(m+j*dm)/ops, 1e-9*(b+j*db)/bw);
+        if (first === undefined) first = step;
+        else rest = Math.max(rest, step);
+        total += step;
+      }
+    }
+    return {pre,total,first,rest};
+  });
+}
+
+// The stored Mac timing is independent of card hardware. Recompute the pass
+// flag on a copy so editing a target never overwrites the saved comparison.
+function macPoint(data, index) {
+  const row = data.points[index]?.slice();
+  if (!row) return null;
+  row[10] = +(row[3] <= data.target.ttft_s && row[5] >= data.target.tokens_s);
+  return row;
+}
+
+function replayPlan(traces, row, cacheID) {
+  const [macKV,cardKV,staging,moved] = traces.layouts[row[1]];
+  const [pinned,cached,fill] = traces.caches[cacheID];
+  return {macKV,cardKV,staging,moved,pinned,cached,fill,turns:traces.series[row[4]],one:row[3],feedback:row[2]};
+}
+
 // Evaluate one exact card design. Unlike the minimum search, all feasible
 // placements compete here, even when none of them meet the selected SLO.
 function pointRows(data, id, history, cfg, cold, guide, assignments, probes = null) {
   const {hardware, traces, design, target} = data;
   const p = data.presets[history][id], n = p.assistant - 1;
-  const capacity = design.axes.dram_gb.indexOf(cfg.dram_gb);
+  const capacity = (traces.capacities || design.axes.dram_gb).indexOf(cfg.dram_gb);
   if (capacity < 0) throw new RangeError("Unknown DRAM capacity");
   const factors = resourceFactors(traces, hardware, data.flash_bw, cfg);
   const prices = new Map();
@@ -1040,30 +1131,6 @@ function pointRows(data, id, history, cfg, cold, guide, assignments, probes = nu
     return seconds;
   }
 
-  // Attention varies by token, but is shared by every plan with the same
-  // attention owner. Only the first interval can pay for a KV handoff.
-  function attention(work, mac) {
-    const dev = mac ? hardware.mac : hardware.card;
-    const ops = (mac ? dev.tops : cfg.tops) * dev.compute_efficiency;
-    const bw = mac ? dev.memory_gb_s * dev.memory_efficiency
-      : Math.min(cfg.dram_gb_s * dev.memory_efficiency, cfg.noc_gb_s);
-    return work.attention.map(([prompt, reply]) => {
-      let pre = 0, total = 0, first, rest = -Infinity;
-      for (const [count,m,b,dm,db] of prompt)
-        for (let j=0; j<count; j++)
-          pre += Math.max(2e-12*(m+j*dm)/ops, 1e-9*(b+j*db)/bw);
-      for (const [count,m,b,dm,db] of reply) {
-        for (let j=0; j<count; j++) {
-          const step = Math.max(2e-12*(m+j*dm)/ops, 1e-9*(b+j*db)/bw);
-          if (first === undefined) first = step;
-          else rest = Math.max(rest, step);
-          total += step;
-        }
-      }
-      return {pre,total,first,rest};
-    });
-  }
-
   const flag = guide ? 9 : 10;
   const better = (a,b) => a && (!b || a[flag] > b[flag] || (a[flag] === b[flag] && a[6] < b[6]));
   // Mac is invariant to every card axis. Its fixed-profile row also carries
@@ -1071,9 +1138,9 @@ function pointRows(data, id, history, cfg, cold, guide, assignments, probes = nu
   const baseline = Object.values(data.results[history][id])[0][cold ? "cold" : "warm"];
   return traces.cases[history][id].map((work,i) => {
     if (!work || (probes && !probes[i])) return [null,null,null,null];
-    const mac = data.points[baseline[i][0][0]];
+    const mac = macPoint(data,baseline[i][0][0]);
     const selected = [mac,null,null];
-    const state = {M:attention(work,true), C:attention(work,false)};
+    const state = {M:attentionTimes(hardware,cfg,work,true), C:attentionTimes(hardware,cfg,work,false)};
     const timed = new Map();
     function priceTurn(id, cache) {
       const key = keyFor(id,cache);
@@ -1124,8 +1191,7 @@ function pointRows(data, id, history, cfg, cold, guide, assignments, probes = nu
       if (better(result, selected[mode])) {
         // Keep the exact winner's replay plan with its metrics for the
         // breakdown and CSV, without mutating the saved frontier or profiles.
-        result.plan = {macKV:layout[0], cardKV:layout[1], staging:layout[2], moved:layout[3],
-          pinned:cache[0], cached:cache[1], fill:cache[2], turns, one:step, feedback:back};
+        result.plan = replayPlan(traces,row,cacheID);
         selected[mode] = result;
       }
     }
@@ -1162,6 +1228,237 @@ function firstPassingRates(data, id, history, cfg, cold, guide, assignments, cur
   // Bit 1 requests card only, bit 2 requests the union of all splits.
   search(0,n,current.map(([,card,split]) => (card ? 1 : 0) | (split ? 2 : 0)));
   return first.map(row => [...row,Math.min(...row)]);
+}
+
+// Search edited user targets using the same recorded stages as Design point.
+// Capacity is discrete: a larger cache may increase cold fill or shift traffic
+// onto a slower resource. Only the four rate axes are monotone.
+function customMinima(data, id, history, cold, assignments, i, scope = "minimum") {
+  const {traces:tr,design,hardware,target} = data;
+  const {axes,refs,weights} = design;
+  const work = tr.cases[history][id][i];
+  const count = data.presets[history][id].assistant - 1;
+  const levels = [axes.tops,axes.dram_gb_s,axes.noc_gb_s,axes.flash_gb_s];
+  const peak = levels.map(a => a.length-1);
+  const empty = () => ({points:[],miss:null,firstRate:axes.tops.length});
+  const groups = [empty(),empty(),empty()];
+  if (!work) return groups;
+  const baseline = Object.values(data.results[history][id])[0][cold ? "cold" : "warm"];
+  const mac = macPoint(data,baseline[i][0][0]);
+  if (mac) {
+    const point = [null,null,null,null,null,0,mac[3],mac[5],mac[4],mac[6],null];
+    if (mac[10]) {
+      groups[0].points.push(point);
+      groups[0].firstRate = 0;
+    } else groups[0].miss = point;
+  }
+
+  // A repeated (placement, allocation) cannot improve a smaller capacity.
+  // Profile-only capacities can share the trace pool with the search grid.
+  const capacities = tr.capacities || axes.dram_gb;
+  const candidates = axes.dram_gb.map(() => [[],[]]);
+  for (const row of work.choices) {
+    if (cold && !tr.layouts[row[1]][4]) continue;
+    const changes = tr.changes[row[5]];
+    const [pre,dec] = assignments(row[0],i);
+    let k = -2;
+    for (let cap=0; cap<axes.dram_gb.length; cap++) {
+      const prev = k;
+      while (k+2 < changes.length && capacities[changes[k+2]] <= axes.dram_gb[cap]) k += 2;
+      if (k === prev) continue;
+      candidates[cap][row[0] === 1 ? 0 : 1].push({row, cache:changes[k+1], a:pre[0], d:dec[0]});
+    }
+  }
+
+  const state = {M:attentionTimes(hardware,{},work,true)};
+  const attention = axes.tops.map(() => new Map());
+  const dims = levels.map(a => a.length);
+  const flat = ([t,d,n,f]) => ((t*dims[1]+d)*dims[2]+n)*dims[3]+f;
+  const strides = [dims[1]*dims[2]*dims[3],dims[2]*dims[3],dims[3],1];
+  const cost = (axis,value) => value*weights[axis]/refs[axis];
+  const prices = levels.map((a,k) => a.map(v => cost(k ? k+1 : 0,v)));
+  let gb, factors, stamp = 0;
+  const score = ([t,d,n,f]) => cost(1,gb)+prices[0][t]+prices[1][d]+prices[2][n]+prices[3][f];
+  const values = ([t,d,n,f]) => [axes.tops[t],gb,axes.dram_gb_s[d],axes.noc_gb_s[n],axes.flash_gb_s[f]];
+  function select(x) {
+    const [tops,,dram_gb_s,noc_gb_s,flash_gb_s] = values(x);
+    const cfg = {tops,dram_gb_s,noc_gb_s,flash_gb_s};
+    factors = resourceFactors(tr,hardware,data.flash_bw,cfg);
+    const bw = Math.min(dram_gb_s*hardware.card.memory_efficiency,noc_gb_s);
+    const table = attention[x[0]];
+    if (!table.has(bw)) table.set(bw,attentionTimes(hardware,cfg,work,false));
+    state.C = table.get(bw);
+    stamp++;
+  }
+
+  // Compile shared blocks once per allocation. A rate change invalidates
+  // only their durations. Resolve matrix demands using the exact pin amounts.
+  const blocks = new Map(), series = new Map();
+  const key = (id,cache) => id*(tr.caches.length+1)+cache;
+  function block(id,cache=-1) {
+    const k = key(id,cache);
+    if (!blocks.has(k)) {
+      const stages = tr.blocks[id].map(s => stageDemands(tr,s,tr.caches[cache]?.[0]));
+      blocks.set(k,{stages,stamp:-1,time:0});
+    }
+    return blocks.get(k);
+  }
+  function seconds(b) {
+    if (b.stamp !== stamp) {
+      let sum = 0;
+      for (const stage of b.stages) {
+        let max = 0;
+        for (let j=0; j<stage.length; j+=2)
+          max = Math.max(max,stage[j+1]*factors[stage[j]]);
+        sum += max;
+      }
+      b.stamp = stamp;
+      b.time = sum;
+    }
+    return b.time;
+  }
+  function prepare(p) {
+    const {row,cache} = p;
+    p.one = block(row[3],cache);
+    p.feedback = block(row[2]);
+    p.fill = cold ? block(tr.caches[cache][2]) : null;
+    const k = key(row[4],cache);
+    if (!series.has(k)) {
+      series.set(k,tr.series[row[4]].map(id => {
+        const [start,chunks,change] = tr.turns[id];
+        return {start:block(start), change:block(change),
+                chunks:chunks.map(([part,n]) => [block(part,cache),n])};
+      }));
+    }
+    p.turns = series.get(k);
+  }
+  function project(p) {
+    if (!p.turns) prepare(p);
+    const prompt = state[p.a], reply = state[p.d];
+    const one = seconds(p.one), feedback = seconds(p.feedback);
+    let worst = 0, longest = 0, active = 0, gap = 0;
+    for (let j=0; j<p.turns.length; j++) {
+      const t = p.turns[j], d = reply[j];
+      let base = seconds(t.start);
+      for (const [b,n] of t.chunks) base += seconds(b)*n;
+      const pre = prompt[j].pre + base + (!j && cold ? seconds(p.fill) : 0);
+      const handoff = seconds(t.change);
+      const dec = d.total + count*one + (count-1)*feedback + handoff;
+      worst = Math.max(worst,pre);
+      longest = Math.max(longest,dec);
+      gap = Math.max(gap,d.first+one+handoff,d.rest+one+feedback);
+      active += pre+dec;
+    }
+    p.worst = worst;
+    p.rate = count/longest;
+    p.gap = gap*1000;
+    p.active = active;
+    return worst <= target.ttft_s && p.rate >= target.tokens_s;
+  }
+  function record(p,x) {
+    const point = [...values(x),p.row[0],p.worst,p.rate,p.gap,p.active,score(x)];
+    point.plan = replayPlan(tr,p.row,p.cache);
+    return point;
+  }
+  const order = (a,b) => a[10]-b[10] || a[9]-b[9] || a[0]-b[0] || a[1]-b[1] ||
+    a[2]-b[2] || a[3]-b[3] || a[4]-b[4] || a[5]-b[5];
+
+  for (const mode of [1,2]) {
+    const group = groups[mode];
+    const full = scope === "frontier";
+    const covered = full ? new Uint8Array(flat(peak)+1) : null;
+    let best = null, violation = Infinity;
+
+    // Only the expanded alternatives table needs the entire memory frontier.
+    // For the regular table discard boxes costlier than the current winner.
+    function visit(lo,hi,pool) {
+      if (full ? covered[flat(lo)] : best && score(lo)>best[10]) return;
+      if (!full && best) {
+        hi = hi.slice();
+        for (let k=0; k<4; k++) {
+          const trial = lo.slice();
+          trial[k] = hi[k];
+          while (trial[k]>lo[k] && score(trial)>best[10]) trial[k]--;
+          hi[k] = trial[k];
+        }
+      }
+      select(hi);
+      const keep = pool.filter(project);
+      if (!keep.length) return;
+      select(lo);
+      if (keep.some(project)) {
+        // A pass at the low corner covers the whole box. Retain only
+        // nondominated memory points, with TOPS fixed separately per column.
+        const end = full ? hi[0] : lo[0];
+        for (let t=lo[0]; t<=end; t++) {
+          const x = [t,lo[1],lo[2],lo[3]], pos = flat(x);
+          if (full) {
+            if (covered[pos]) break;
+            for (let d=lo[1]; d<=hi[1]; d++)
+              for (let n=lo[2]; n<=hi[2]; n++) {
+                const start = flat([t,d,n,lo[3]]);
+                covered.fill(1,start,start+hi[3]-lo[3]+1);
+              }
+            if (x.some((v,k) => k && v && covered[pos-strides[k]])) continue;
+          }
+          select(x);
+          let winner;
+          for (const p of keep)
+            if (project(p) && (!winner || p.active < winner.active)) winner = p;
+          const point = record(winner,x);
+          if (full) group.points.push(point);
+          if (!best || order(point,best)<0) best = point;
+        }
+        return;
+      }
+      let axis = 0;
+      for (let k=1;k<4;k++) if (hi[k]-lo[k] > hi[axis]-lo[axis]) axis = k;
+      const left = hi.slice(), right = lo.slice();
+      left[axis] = Math.floor((hi[axis]+lo[axis])/2);
+      right[axis] = left[axis]+1;
+      visit(lo,left,keep);
+      visit(right,hi,keep);
+    }
+
+    for (let cap=0; cap<candidates.length; cap++) {
+      gb = axes.dram_gb[cap];
+      const plans = candidates[cap][mode-1];
+      if (!plans.length) continue;
+      blocks.clear();
+      series.clear();
+      select(peak);
+      const viable = [];
+      for (const p of plans) {
+        if (project(p)) {
+          viable.push(p);
+        } else if (!best) {
+          const load = Math.max(p.worst/target.ttft_s,target.tokens_s/p.rate);
+          if (!group.miss || load < violation || (load === violation && p.active < group.miss[9])) {
+            violation = load;
+            group.miss = record(p,peak);
+          }
+        }
+      }
+      if (!viable.length) continue;
+      group.miss = null;
+      // At peak bandwidth a passing placement stays feasible at any higher
+      // compute rate, giving the exact start of this mode's heatmap row.
+      const possible = t => { select([t,...peak.slice(1)]); return viable.some(project); };
+      if (group.firstRate && possible(group.firstRate-1)) {
+        let lo=0,hi=group.firstRate-1;
+        while (lo<hi) {
+          const mid = Math.floor((lo+hi)/2);
+          if (possible(mid)) hi=mid;
+          else lo=mid+1;
+        }
+        group.firstRate = lo;
+      }
+      visit([group.firstRate,0,0,0],peak,viable);
+    }
+    if (full) group.points.sort(order);
+    else if (best) group.points.push(best);
+  }
+  return groups;
 }
 
 // Map all three views to the same three concrete configurations. Best
@@ -1201,7 +1498,7 @@ function splitFailure(work, cold) {
     let first = Infinity;
     for (const [code, layout, , , , changes] of work.choices) {
       if (code < 2 || (cold && !data.traces.layouts[layout][4])) continue;
-      const capacity = design.axes.dram_gb[data.traces.changes[changes][0]];
+      const capacity = (data.traces.capacities || design.axes.dram_gb)[data.traces.changes[changes][0]];
       first = Math.min(first, capacity);
     }
     if (Number.isFinite(first) && first > gb) {
@@ -1410,6 +1707,148 @@ function resourceFields(i,j) {
       return [p.turn,p.limit,fraction(p,p.limit),...Object.keys(resourceNames).flatMap(k =>
         [(p.resource_s[k] || 0)/p.seconds,p.critical_s[k] || 0])];
     })];
+}
+
+// Targets are local to this open page. Preserve the saved flags and minima
+// so switching back to the guide or resetting the inputs is instantaneous.
+const defaults = data.target;
+const editor = byId("target-editor");
+const ttftInput = byId("target-ttft"), rateInput = byId("target-rate");
+const customTarget = () => !guide() && data.target !== defaults;
+const replaySelection = () => pointMode || customTarget();
+let editTimer;
+
+function resetTargets() {
+  clearTimeout(editTimer);
+  ttftInput.value = defaults.ttft_s * 1000;
+  rateInput.value = defaults.tokens_s;
+  data.target = defaults;
+  byId("target-error").hidden = true;
+  for (const field of [ttftInput,rateInput]) field.removeAttribute("aria-invalid");
+}
+
+function applyTargets() {
+  clearTimeout(editTimer);
+  const ms = ttftInput.valueAsNumber, rate = rateInput.valueAsNumber;
+  const ttftOK = Number.isFinite(ms) && ms/1000 > 0;
+  const rateOK = Number.isFinite(rate) && rate > 0;
+  ttftInput.setAttribute("aria-invalid", !ttftOK);
+  rateInput.setAttribute("aria-invalid", !rateOK);
+  byId("target-error").hidden = ttftOK && rateOK;
+  if (!ttftOK || !rateOK) return;
+  if (ms === data.target.ttft_s*1000 && rate === data.target.tokens_s) return;
+  data.target = ms === defaults.ttft_s*1000 && rate === defaults.tokens_s
+    ? defaults : {ttft_s:ms/1000, tokens_s:rate};
+  if (!guide()) render();
+}
+
+resetTargets();
+editor.oninput = () => {
+  clearTimeout(editTimer);
+  editTimer = setTimeout(applyTargets,350);
+};
+editor.onchange = applyTargets;
+editor.onsubmit = event => { event.preventDefault(); applyTargets(); };
+byId("reset-targets").onclick = () => { resetTargets(); render(); };
+
+// One self-contained worker, initialized only on a custom minimum search.
+// It receives the shared traces once. User input is passed as numerical data.
+function minimumWorker() {
+  let data, owners;
+  self.onmessage = ({data:job}) => {
+    if (job.init) {
+      data = job.init;
+      owners = job.owners;
+      return;
+    }
+    data.target = job.target;
+    self.postMessage(customMinima(data,job.id,job.history,job.cold,code => owners[code],job.i,job.scope));
+  };
+}
+
+function startWorker() {
+  const source = [resourceFactors,stageDemands,attentionTimes,macPoint,replayPlan,customMinima,minimumWorker]
+    .map(fn => fn.toString()).join("\n") + "\nminimumWorker();";
+  const url = URL.createObjectURL(new Blob([source], {type:"text/javascript"}));
+  const worker = new Worker(url);
+  URL.revokeObjectURL(url);
+  const {axes,refs,weights} = design;
+  const init = {hardware,design:{axes,refs,weights},flash_bw:data.flash_bw,
+                traces:data.traces,presets:data.presets,points:data.points,results:data.results};
+  const owners = policies.map((_,code) => phaseAssignments(code,0).map(side => side[0]));
+  worker.postMessage({init,owners});
+  return worker;
+}
+
+let worker, pending, searchKey, searches = new Map();
+function searchReady(id) {
+  return searches.get(id)?.rows.length === models.length;
+}
+
+function updateSearch() {
+  const active = minimum && customTarget();
+  if (active) {
+    const key = [reuse.value,weights.value,data.target.ttft_s,data.target.tokens_s].join(",");
+    if (key !== searchKey) {
+      searchKey = key;
+      searches = new Map(Object.keys(presets).map(id => [id,{rows:[],frontiers:new Set()}]));
+    }
+  }
+  const waiting = active && !searchReady(preset.value);
+  byId("search-status").hidden = !waiting;
+  byId("results").hidden = waiting;
+  byId("download").disabled = waiting;
+  if (waiting) {
+    byId("search-status").textContent = "Searching hardware for " + preset.value + " … " +
+      searches.get(preset.value).rows.length + " of " + models.length + " models complete";
+  }
+  if (active) scheduleSearch();
+  return waiting;
+}
+
+// Prioritize the selected preset, then any expanded alternatives. A stale
+// result can finish in the worker but cannot overwrite a newer target.
+function scheduleSearch() {
+  if (pending || !minimum || !customTarget()) return;
+  let id = preset.value;
+  const i = model.selectedIndex;
+  const alternatives = searchReady(id) && byId("alternatives").open && !searches.get(id).frontiers.has(i);
+  if (!alternatives && searchReady(id))
+    id = Object.keys(presets).find(name => !searchReady(name));
+  if (!id) return;
+  const run = searches.get(id);
+  const job = {id, i:alternatives ? i : run.rows.length, history:reuse.value,
+               cold:weights.value === "cold",target:data.target,scope:alternatives ? "frontier" : "minimum"};
+  pending = true;
+  function finish(result) {
+    pending = false;
+    run.rows[job.i] = result;
+    if (alternatives) run.frontiers.add(job.i);
+    if (!minimum || !customTarget()) return;
+    if (run === searches.get(id)) {
+      if (id === preset.value) {
+        if (alternatives) renderDesignDetail();
+        else if (searchReady(id)) render();
+        else updateSearch();
+      } else if (searchReady(id) && searchReady(preset.value)) renderOverview();
+    }
+    scheduleSearch();
+  }
+  function local() {
+    // Sandboxed offline viewers may disable blob workers.
+    setTimeout(() => finish(customMinima({...data,target:job.target},id,job.history,job.cold,
+                                         cachedAssignments,job.i,job.scope)),0);
+  }
+  try {
+    if (worker === undefined) worker = startWorker();
+    if (!worker) return local();
+    worker.onmessage = event => finish(event.data);
+    worker.onerror = () => { worker.terminate(); worker = null; local(); };
+    worker.postMessage(job);
+  } catch {
+    worker = null;
+    local();
+  }
 }
 
 setView(design ? "point" : "profile");
