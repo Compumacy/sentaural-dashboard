@@ -574,7 +574,6 @@ function designCell({state,point}, j, mac, i) {
   const performance = `<div class="design-time">${badge(state)}
     ${designMetric(point[6] * 1000,ttftLimit(p),"ms TTFT")}
     ${designMetric(point[7],guide() ? null : data.target.tokens_s,"tok/s",true)}
-    ${designMetric(point[8],guide() ? p.tbt_ms : null,"ms Max TBT")}
     ${point[5] && gain && state === "Pass" ? "<b>" + fmt(gain) + "×</b>" : ""}</div>`;
   if (j === 3) return `<span class="winner">${modes[modeOf(point[5])]}</span> ` +
     (state === "Pass" ? (point[5] ? " · Score " + fmt(point[10]) : " · No card") : "") + performance;
@@ -724,7 +723,7 @@ function profileCell(row, j, mac, i) {
   return winner + `<div class="design-time">${badge(status(row))}
     ${designMetric(row[3]*1000,ttftLimit(p),"ms TTFT")}
     ${designMetric(row[5],guide() ? null : data.target.tokens_s,"tok/s",true)}
-    ${designMetric(row[4],guide() ? p.tbt_ms : null,"ms Max TBT")} ${gain}</div>` + split;
+    ${gain}</div>` + split;
 }
 function renderDetail() {
   document.querySelectorAll("#compare tbody tr").forEach((tr, i) => tr.classList.toggle("selected", i === model.selectedIndex));
