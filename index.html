@@ -218,7 +218,7 @@ button:disabled{opacity:.55;cursor:wait}
  #resources thead small{color:black}
 }
 #agents{margin-top:14px}
-#agent-form{display:grid;grid-template-columns:minmax(160px,1.65fr) repeat(4,1fr) auto;gap:12px;align-items:end}
+#agent-form{display:grid;grid-template-columns:minmax(160px,1.65fr) repeat(3,1fr) auto;gap:12px;align-items:end}
 #agent-form button{font-size:13px;height:36px;background:var(--card);border-color:var(--card);color:white}
 #agent-form button:hover{background:#075348}
 #agent-form input:invalid{border-color:var(--miss)}
@@ -254,12 +254,12 @@ button:disabled{opacity:.55;cursor:wait}
 body.agents footer .profile-only,body.agents #single-help{display:none}
 @media(max-width:1150px){
  #agent-form{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #agent-form label:first-child{grid-column:span 2}
 }
 
 @media(max-width:650px){
  #views{display:grid;grid-template-columns:1fr 1fr}
  #agent-form{grid-template-columns:repeat(2,minmax(0,1fr))}
- #agent-form label:first-child,#agent-run{grid-column:span 2}
  #agent-form input,#agent-form button{font-size:13px}
 }
 </style>
@@ -318,7 +318,6 @@ body.agents footer .profile-only,body.agents #single-help{display:none}
       <label>Requests/s<input id="agent-rate" type="number" min="0.000001" max="1000000" step="any" required></label>
       <label>Total requests<input id="agent-count" type="number" min="1" max="1000" required></label>
       <label>Max active agents<input id="agent-slots" type="number" min="1" max="128" required></label>
-      <label>Random seed<input id="agent-seed" type="number" min="0" max="4294967295" required></label>
       <button id="agent-run" type="submit">Run simulation</button>
     </form>
     <div class="row">
@@ -364,7 +363,7 @@ body.agents footer .profile-only,body.agents #single-help{display:none}
     <summary>How the multi-agent simulation works</summary>
     <p>The time between requests follows an exponential distribution. Each arrival independently samples one of the preset’s turn lengths with equal probability. Reusable prefix tokens are assumed available on the prefill device. Requests share weights and never inherit KV from each other. Each mode sees the same arrivals and prompt lengths.</p>
     <p>Admission is first come, first served. Each placement reserves peak KV for as many resident agents as fit, up to your limit. Extra requests wait. A completed reply frees its slot immediately. Model weights are shared, and a cold start loads pinned weights once. The scheduler alternates one prefill chunk with one decode step for all agents ready to decode. It never waits to fill a batch.</p>
-    <p>A single missed target on any request fails the run. Percentiles summarize the run and use nearest ranks over all requests. The fifth percentile (p05) shows the slow end of per-user rates. Long queues can persist after arrivals stop. Try more sessions and different seeds before drawing conclusions.</p>
+    <p>A single missed target on any request fails the run. Percentiles summarize the run and use nearest ranks over all requests. The fifth percentile (p05) shows the slow end of per-user rates. Long queues can persist after arrivals stop. Increase the request count to observe longer runs.</p>
     <p>Quick search estimates prefill and decode work on a representative turn and simulates up to eight promising splits. Choose the exhaustive option to simulate every feasible split. The individual hardware sweep tabs still describe a single user.</p>
   </details>
 </section>
@@ -2410,7 +2409,7 @@ function agentCompare(job, progress = () => {}) {
 // during long runs. Edits invalidate the job and its exports immediately.
 const agentForm = byId("agent-form"), agentModel = byId("agent-model");
 const agentMode = byId("agent-mode"), agentRun = byId("agent-run");
-const agentOptions = data.traces.agentDefaults;
+const {seed: agentSeed, ...agentOptions} = data.traces.agentDefaults;
 let agentWorker, agentTimer, agentResult;
 models.forEach((name,i) => agentModel.add(new Option(name,i)));
 modes.forEach((name,i) => agentMode.add(new Option(name,i)));
@@ -2447,7 +2446,7 @@ function configureAgents(manual = false) {
     info.textContent = "This workload exceeds the model’s configured context limit.";
     return;
   }
-  const opts = {};
+  const opts = {seed: agentSeed};
   for (const name of Object.keys(agentOptions)) {
     const field = byId("agent-"+name);
     opts[name] = field.type === "checkbox" ? field.checked : field.valueAsNumber;
@@ -2516,7 +2515,7 @@ function renderAgentResults() {
     fmt(opts.rate) + "/s";
   byId("agent-summary").textContent = "All requests must meet every selected target. " +
     (tested === feasible ? "Simulated all " : "Quick search simulated " + number(tested) + " of ") +
-    number(feasible) + " feasible splits. Seed " + opts.seed + ".";
+    number(feasible) + " feasible splits.";
   byId("agent-table").tBodies[0].innerHTML = rows.map((r,j) => {
     agentMode.options[j].disabled = !!r.failure;
     const title = "<th>" + modes[j] + (j === 3 && !r.failure ?
