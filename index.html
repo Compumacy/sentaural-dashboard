@@ -326,39 +326,54 @@ body.agents footer .profile-only,body.agents #single-help{display:none}
     </div>
     <p class="note" id="agent-status" role="status"></p>
   </div>
-  <section id="agent-output" hidden>
-    <h2 id="agent-title"></h2>
-    <p class="note" id="agent-summary"></p>
-    <div class="scroll">
-      <table id="agent-table" aria-label="Multi-agent arrival simulation">
-        <thead><tr><th>Mode</th><th>Requests<br>meeting SLO</th><th>Worst TTFT<br><small>p95 TTFT</small></th><th>Min tok/s<br><small>p05 per user</small></th><th>p95 wait</th><th>Output tok/s<br>all agents</th><th>Resident<br>slots</th><th>Mean / peak<br>decode batch</th><th>Peak queue</th></tr></thead>
-        <tbody></tbody>
-      </table>
+  <div id="agent-output" hidden>
+    <div id="agent-detail">
+      <section class="box">
+        <div class="row"><h2>Queue and batch sizes</h2><label>Inspect<select id="agent-mode"></select></label></div>
+        <p id="agent-caption" class="note"></p>
+        <dl id="agent-stats"></dl>
+        <div class="row">
+          <h3>Request timeline</h3>
+          <p id="agent-legend"><span><i class="wait"></i>Wait</span><span><i class="prefill"></i>Prefill</span><span><i class="reply"></i>Decode</span></p>
+        </div>
+        <p class="note">Up to 10 requests, in seconds from the first arrival. Each bar starts when that request arrives.</p>
+        <div id="agent-timeline"></div>
+        <h3>Share of decode steps by batch size</h3>
+        <div id="agent-batches" aria-hidden="true"></div>
+        <div id="agent-key" class="note"></div>
+      </section>
+      <section class="box">
+        <div class="row"><h2>Request history</h2><button id="agent-export">Export request CSV</button></div>
+        <p class="note" id="agent-history-note"></p>
+        <div class="scroll">
+          <table aria-label="Requests in arrival order" id="agent-history">
+            <thead><tr><th>Request</th><th>Prompt / fresh</th><th>Arrival (s)</th><th>Prefill start (s)</th><th>Wait (ms)</th><th>TTFT (ms)</th><th>Tokens/s</th><th>Finish (s)</th><th>SLO</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
     </div>
-    <p class="note">TTFT includes waiting for admission and prefill. Output throughput includes idle time between the first arrival and the last reply. Every request must pass. Best Overall ranks simulated placements by requests passed, then throughput, then lower p95 TTFT.</p>
-    <section id="agent-detail" class="box">
-      <div class="row"><h2>Queue and batch sizes</h2><label>Inspect<select id="agent-mode"></select></label></div>
-      <p id="agent-caption" class="note"></p>
-      <dl id="agent-stats"></dl>
+    <section aria-labelledby="agent-summary-heading">
       <div class="row">
-        <h3>Request timeline</h3>
-        <p id="agent-legend"><span><i class="wait"></i>Wait</span><span><i class="prefill"></i>Prefill</span><span><i class="reply"></i>Decode</span></p>
+        <h2 id="agent-summary-heading">Simulation summary</h2>
+        <p class="note" id="agent-title"></p>
       </div>
-      <p class="note">Up to 10 requests, in seconds from the first arrival. Each bar starts when that request arrives.</p>
-      <div id="agent-timeline"></div>
-      <h3>Share of decode steps by batch size</h3>
-      <div id="agent-batches" aria-hidden="true"></div>
-      <div id="agent-key" class="note"></div>
-      <div class="row"><h2>Request history</h2><button id="agent-export">Export request CSV</button></div>
-      <p class="note" id="agent-history-note"></p>
+      <p class="note" id="agent-summary"></p>
       <div class="scroll">
-        <table aria-label="Requests in arrival order" id="agent-history">
-          <thead><tr><th>Request</th><th>Prompt / fresh</th><th>Arrival (s)</th><th>Prefill start (s)</th><th>Wait (ms)</th><th>TTFT (ms)</th><th>Tokens/s</th><th>Finish (s)</th><th>SLO</th></tr></thead>
+        <table id="agent-table" aria-label="Multi-agent simulation summary">
+          <thead><tr>
+            <th>Mode</th><th>Requests<br>meeting SLO</th><th>Worst TTFT<br><small>p95 TTFT</small></th>
+            <th>Min tok/s<br><small>p05 per user</small></th><th>p95 wait</th>
+            <th>Output tok/s<br>all agents</th><th>Aggregate decode tok/s<br>all agents</th>
+            <th>Resident<br>slots</th><th>Mean / peak<br>decode batch</th><th>Peak queue</th>
+          </tr></thead>
           <tbody></tbody>
         </table>
       </div>
+      <p class="note"><strong>Output tok/s</strong> counts all output tokens from the first arrival to the last reply, including idle time. <strong>Aggregate decode tok/s</strong> counts tokens after the first token of each reply and divides by time spent executing decode batches. Each batch counts once.</p>
+      <p class="note">TTFT includes waiting for admission and prefill. Every request must pass. Best Overall ranks simulated placements by requests passed, then output tok/s, then lower p95 TTFT.</p>
     </section>
-  </section>
+  </div>
   <details class="box">
     <summary>How the multi-agent simulation works</summary>
     <p>The time between requests follows an exponential distribution. Each arrival independently samples one of the preset’s turn lengths with equal probability. Reusable prefix tokens are assumed available on the prefill device. Requests share weights and never inherit KV from each other. Each mode sees the same arrivals and prompt lengths.</p>
@@ -2227,7 +2242,7 @@ function agentQueue(engine, p, opts, target) {
   let arrived = 0, admitted = 0, resident = 0, head = 0;
   let peakQueue = 0, peakResident = 0, steps = 0, passed = 0;
   let ttftMisses = 0, decodeMisses = 0, maxTBT = 0;
-  let now = arrivals[0], busyS = 0, fill = engine.fill;
+  let now = arrivals[0], busyS = 0, decodeBusyS = 0, fill = engine.fill;
   function admit(at) {
     ready.push({id:admitted, turn:shapes[admitted], chunk:0, admitted:at, ready:arrivals[admitted]});
     admitted++;
@@ -2286,6 +2301,9 @@ function agentQueue(engine, p, opts, target) {
     steps++;
     const reply = engine.decode(decoding);
     serve(reply);
+    // A batch emits one token per active request, but occupies the engine
+    // for just one step. The first token of each reply came from prefill.
+    decodeBusyS += reply;
     if (ready[head]?.chunk) ready[head].ttft += reply;
     let active = 0;
     for (const job of decoding) {
@@ -2329,7 +2347,8 @@ function agentQueue(engine, p, opts, target) {
     p95TTFT:percentile(ttft,95), p05Rate:percentile(speed,5),
     p95TBT:percentile(sorted("max_tbt_s"),95), p95Wait:percentile(wait,95),
     p50TTFT:percentile(ttft,50), p50Rate:percentile(speed,50), p50Wait:percentile(wait,50),
-    throughput:count*p.assistant/elapsed, elapsed, busyS,
+    throughput:count*p.assistant/elapsed, decodeThroughput:count*intervals/decodeBusyS,
+    elapsed, busyS, decodeBusyS,
     peakBatch:batches.length-1, meanBatch:count*intervals/steps,
     peakQueue, peakResident, batches, records, arrivals
   };
@@ -2522,13 +2541,13 @@ function renderAgentResults() {
       '<div class="winner">' + modes[modeOf(r.code)] + '</div>' : "") +
       (j === 2 && !r.failure ? '<div class="route">' + route(r.code,i) + '</div>' : "") + "</th>";
     if (r.failure) return "<tr>" + title + '<td>' + badge("No fit") +
-      '</td><td colspan="7" class="muted">' + esc(r.failure) + '</td></tr>';
+      '</td><td colspan="8" class="muted">' + esc(r.failure) + '</td></tr>';
     const summary = (worst,tail,miss) => '<span class="' + (miss ? 'off' : '') + '">' +
       worst + '</span><div class="muted">' + tail + '</div>';
     const values = [badge(r.pass ? "Pass" : "Miss") + " " + r.passed + "/" + opts.count,
       summary(millis(r.maxTTFT),millis(r.p95TTFT),r.ttftMisses),
       summary(fmt(r.minRate),fmt(r.p05Rate),!guide() && r.decodeMisses),millis(r.p95Wait),fmt(r.throughput),
-      r.slots, fmt(r.meanBatch) + " / " + r.peakBatch, number(r.peakQueue)];
+      fmt(r.decodeThroughput), r.slots, fmt(r.meanBatch) + " / " + r.peakBatch, number(r.peakQueue)];
     return "<tr>" + title + values.map(x => "<td>" + x + "</td>").join("") + "</tr>";
   }).join("");
   byId("agent-detail").hidden = !!rows[3].failure;
@@ -2576,7 +2595,7 @@ function renderAgentDetail() {
   byId("agent-batches").innerHTML = bars;
   byId("agent-key").innerHTML = labels;
   const p = presets[preset.value], spec = data.traces.cases[reuse.value][preset.value][i].agents;
-  byId("agent-history-note").textContent = "Arrival times use the simulation clock. Prompt / fresh counts show total and uncached input tokens. " +
+  byId("agent-history-note").textContent = modes[agentMode.selectedIndex] + " · Arrival times use the simulation clock. Prompt / fresh counts show total and uncached input tokens. " +
     (records.length > 100 ? "Showing the first 100 requests. Export all requests for this mode." : "");
   byId("agent-history").tBodies[0].innerHTML = records.slice(0,100).map(x => {
     const prompt = p.prefix + p.user + (x.shape-1)*(p.user+p.assistant);
@@ -2607,10 +2626,11 @@ function exportAgents(requests) {
                   spec.fresh[row.shape-1],p.assistant,...keys.map(k => row[k])]);
   } else {
     const fields = ["passPct","passed","ttftMisses","decodeMisses","maxTTFT","minRate","maxTBT","p95TTFT","p05Rate","p95Wait","p95TBT","throughput",
-                    "elapsed","meanBatch","peakBatch","peakQueue","peakResident"];
+                    "decodeThroughput","elapsed","decodeBusyS","meanBatch","peakBatch","peakQueue","peakResident"];
     table[0].push("status","reason","pass_percent","requests_passed","ttft_misses","decode_misses",
                   "max_ttft_s","min_tokens_per_s","max_tbt_s","p95_ttft_s","p05_tokens_s",
-                  "p95_wait_s","p95_max_tbt_s","output_tokens_s","elapsed_s","mean_batch","peak_batch",
+                  "p95_wait_s","p95_max_tbt_s","output_tokens_s","aggregate_decode_tokens_s",
+                  "elapsed_s","decode_busy_s","mean_batch","peak_batch",
                   "peak_queue","peak_resident","mac_gb","card_dram_gb","pinned_gb","decode_steps_by_width");
     rows.forEach((r,j) => table.push([...prefix(r,j),r.failure ? "No fit" : r.pass ? "Pass" : "Miss",
       r.failure || "",...fields.map(k => r[k] ?? ""),r.memory?.macGB ?? "",r.memory?.cardGB ?? "",
