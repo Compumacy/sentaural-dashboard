@@ -140,8 +140,9 @@ body:not(.minimum) .minimum-only,.minimum .profile-only,body:not(.point) .point-
  tr{break-inside:avoid}
 }
 /* Stage bottlenecks and memory for the exact placement in each column. */
-.limits-line{display:flex;flex-wrap:wrap;gap:1px 12px;font-size:12px;color:var(--muted);margin-top:4px}
+.limits-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:1px 7px;font-size:12px;color:var(--muted);margin-top:4px}
 .limits-line b{font-weight:600;color:var(--ink)}
+.limits-line span{white-space:nowrap}
 #resources{margin-top:22px;scroll-margin-top:12px}
 #resources h3{font-size:18px;margin:0}
 #resources h4{font-size:15px;margin:0}
@@ -256,7 +257,7 @@ body:not(.minimum) .minimum-only,.minimum .profile-only,body:not(.point) .point-
   <p id="limits-note" class="note"></p>
   <p id="placement-counts" class="note"></p>
   <p class="note minimum-only">Card specs show peak TOPS, DRAM GB @ raw GB/s, NoC GB/s and sustained flash GB/s.</p>
-  <p class="note">Select a model name for memory allocation, resource utilization and component placement. Prefill and decode labels show the leading bottleneck and its share of time. TTFT and token gap show the worst values. Tokens/s shows the slowest turn’s mean decode rate.</p>
+  <p class="note">Each cell names the resource that limits the tightest SLO. BW means bandwidth. Capacity limits prevent a placement from running. Select a model for utilization, memory allocation and placement details.</p>
   <div class="scroll">
     <table id="compare" aria-label="SLO results for each model"><thead></thead><tbody></tbody></table>
   </div>
@@ -348,6 +349,7 @@ body:not(.minimum) .minimum-only,.minimum .profile-only,body:not(.point) .point-
 </details>
 <details class="box">
   <summary>How to interpret these estimates</summary>
+  <p>The tightest SLO uses the largest fraction of its time budget. We compare worst TTFT with the slowest turn’s mean token interval for user targets, or with the worst token gap for preset targets. A preset without a TTFT limit uses the gap alone. The bound names the resource responsible for the most limiting time on that metric. Thunderbolt includes both transfer directions and link startup.</p>
   <p class="minimum-only" id="formula"></p>
   <p class="minimum-only">The score ranks five resource requirements. Silicon cost, power and area are outside the model. Each model and benchmark gets its own design. A Mac-only pass requires no card. Flash rates above the baseline require a faster implementation. With warm weights, even the lowest sampled flash rate may suffice.</p>
   <p>Each phase independently places attention and KV, dense or shared FFNs, routed experts, token embeddings, hash tables and the head with sampling. Only groups present in the model are assigned. A split can move just one of them in one phase. The card can gather hash rows from SLC or pinned DRAM and return the packed rows over Thunderbolt. Small random flash reads may be slower than the model’s bandwidth estimate.</p>
@@ -580,7 +582,7 @@ function renderTable(entries, totals, cell) {
   document.querySelector("#compare tbody").innerHTML = entries.map((entry, i) =>
     `<tr><th scope="row"><button class="link" data-index="${i}">${esc(models[i])}</button></th>` +
     entry.map((item,j) => "<td>" + cell(item,j,minimum ? entry[0].point : entry[0],i) +
-      (j < 3 ? limitSummary(breakdowns[i][j]) : "") + "</td>").join("") + "</tr>").join("");
+      limitSummary(breakdowns[i][j]) + "</td>").join("") + "</tr>").join("");
 }
 function designMetrics(point, state, mac) {
   const gain = improvement(mac, point);
@@ -813,7 +815,7 @@ function exportMinimum() {
     table.push([preset.value,weights.value,reuse.value,target.value,models[i],modes[j],state,
       ...placementFields(point?.[5],i), ...configuration, ...(point ? point.slice(6,10) : Array(4).fill("")),
       state === "Pass" ? improvement(entry[0].point, point) || "" : "",
-      ...resourceFields(i,j,point?.[5])]);
+      ...resourceFields(i,j)]);
   }));
   saveTable(table,[preset.value,"minimum",weights.value,reuse.value,target.value]);
 }
@@ -826,7 +828,7 @@ byId("download").addEventListener("click", () => {
   rows().forEach((entry, i) => entry.forEach((row, j) => {
     const gain = row && entry[0] ? entry[0][6] / row[6] : "";
     table.push([preset.value,label,...axes.map(key => cfg[key]),weights.value,reuse.value,target.value,models[i],modes[j],
-      status(row),...placementFields(row?.[0],i),...(row ? row.slice(1,9) : Array(8).fill("")),gain,...resourceFields(i,j,row?.[0])]);
+      status(row),...placementFields(row?.[0],i),...(row ? row.slice(1,9) : Array(8).fill("")),gain,...resourceFields(i,j)]);
   }));
   saveTable(table,[preset.value,label,...axes.map(key => cfg[key]),weights.value,reuse.value,target.value]);
 });
@@ -972,6 +974,26 @@ function replayResources(traces, hardware, flashBW, work, plan, sides, config, c
       phase.critical_s[a] >= phase.critical_s[b] ? a : b);
   }
   return {prefill, decode, gap, session_active_s:active, fill_s:fill.seconds};
+}
+
+// Compare fractions of the selected latency budgets. For a rate target the
+// allowed mean interval is 1 / tokens_s. A null target selects the preset guide.
+function timingBound(timing, preset, target) {
+  const ttft = target ? target.ttft_s : preset.ttft_ms == null ? null : preset.ttft_ms / 1000;
+  const first = ttft == null ? 0 : timing.prefill.seconds / ttft;
+  const next = target ? timing.decode.seconds * target.tokens_s : timing.gap.seconds * 1000 / preset.tbt_ms;
+  const phase = first >= next ? timing.prefill : target ? timing.decode : timing.gap;
+  const metric = first >= next ? "TTFT" : target ? "Tokens/s" : "Token gap";
+
+  // Stage maxima have already removed overlapping work. Both transfer
+  // directions and link startup consume time on the same Thunderbolt link.
+  const totals = {};
+  for (const [name, seconds] of Object.entries(phase.critical_s)) {
+    const key = name.startsWith("tb_") ? "thunderbolt" : name;
+    totals[key] = (totals[key] || 0) + seconds;
+  }
+  const limiter = Object.keys(totals).reduce((a,b) => totals[a] >= totals[b] ? a : b);
+  return {limiter, metric};
 }
 
 // Capacity is reserved for the whole session. A component assigned to both
@@ -1142,7 +1164,7 @@ function firstPassingRates(data, id, history, cfg, cold, guide, assignments, cur
   return first.map(row => [...row,Math.min(...row)]);
 }
 
-// Map either report view to the same three concrete configurations. Best
+// Map all three views to the same three concrete configurations. Best
 // Overall is one of them, never a fourth set of resource demands.
 let breakdowns = [];
 let visiblePhase = "prefill";
@@ -1151,6 +1173,12 @@ const resourceNames = {
   card_dram:"3D DRAM", noc:"Card NoC", flash:"SLC flash", sram:"Working SRAM",
   tb_h2d:"TB5 to card", tb_d2h:"TB5 to Mac", tb_startup:"Link startup",
   launch:"Launch", sampling:"Sampling"
+};
+const boundLabels = {
+  mac_compute:"Mac compute-bound", card_compute:"Card compute-bound",
+  mac_memory:"Mac memory BW-bound", card_dram:"3D DRAM BW-bound",
+  noc:"NoC BW-bound", flash:"Flash BW-bound", sram:"SRAM BW-bound",
+  thunderbolt:"Thunderbolt-bound", launch:"Launch latency-bound", sampling:"Sampling-bound"
 };
 const poolLabels = {
   mac:["Mac memory","Weights","KV + state"], dram:["Card 3D DRAM","Pinned","KV + state"],
@@ -1165,22 +1193,39 @@ const ratioText = x => x > 0 && x < .0005 ? "&lt;0.1%" : percent(x);
 const fraction = (phase, k) => (phase.critical_s[k] || 0) / phase.seconds;
 const leading = phase => resourceNames[phase.limit] + " " + ratioText(fraction(phase,phase.limit));
 
+function splitFailure(work, cold) {
+  // A split has no single failed allocation. Only name DRAM if a larger
+  // capacity admits a split with the same weight state and other resources.
+  if (!minimum && work.choices) {
+    const gb = pointMode ? pointConfig().dram_gb : profiles[profile.value].dram_gb;
+    let first = Infinity;
+    for (const [code, layout, , , , changes] of work.choices) {
+      if (code < 2 || (cold && !data.traces.layouts[layout][4])) continue;
+      const capacity = design.axes.dram_gb[data.traces.changes[changes][0]];
+      first = Math.min(first, capacity);
+    }
+    if (Number.isFinite(first) && first > gb) {
+      return {bound:"3D DRAM capacity-bound", note:"Fits at " + number(first) + " GB",
+              reason:"First sampled 3D DRAM capacity that fits a split is " + number(first) + " GB."};
+    }
+  }
+  return {bound:"Capacity-bound", reason:"No feasible split placement."};
+}
+
 function resourceEntries(entry, i) {
   const tr = data.traces, work = tr.cases[reuse.value][preset.value][i];
   const cold = weights.value === "cold";
-  return entry.slice(0,3).map((item,j) => {
+  const results = entry.slice(0,3).map((item,j) => {
     const state = minimum ? item.state : status(item);
     const point = minimum ? item.point : item;
     const result = {state};
     if (!work) {
+      result.bound = "Context limit";
       result.reason = number(presets[preset.value].positions) + " tokens exceed the " +
         number(tr.models[i].limit) + " token context limit.";
       return result;
     }
-    if (!point && j === 2) {
-      result.reason = "No feasible split placement.";
-      return result;
-    }
+    if (!point && j === 2) return {...result, ...splitFailure(work,cold)};
     const code = point ? point[minimum ? 5 : 0] : j;
     const sides = phaseAssignments(code,i);
     let config = hardware.card;
@@ -1200,21 +1245,33 @@ function resourceEntries(entry, i) {
     Object.assign(result, {config,code,memory});
     if (!point) {
       const deficits = Object.keys(poolLabels).filter(k => memory[k].used > memory[k].available);
+      result.bound = deficits.length ? deficits.map(k => poolLabels[k][0]).join(" + ") + " capacity-bound"
+        : "Capacity-bound";
+      if (deficits.length === 1) {
+        const pool = memory[deficits[0]];
+        result.note = size(pool.used - pool.available) + " short";
+      }
       result.reason = deficits.map(k => poolLabels[k][0] + " short by " +
         size(memory[k].used - memory[k].available)).join(" · ") || "Capacity exceeded";
       return result;
     }
-    return Object.assign(result, replayResources(tr,hardware,data.flash_bw,work,plan,sides,config,cold));
+    const timing = replayResources(tr,hardware,data.flash_bw,work,plan,sides,config,cold);
+    const {limiter,metric} = timingBound(timing,presets[preset.value],guide() ? null : data.target);
+    return Object.assign(result, timing, {bound:boundLabels[limiter],metric});
   });
+  const winner = minimum ? entry[3].point?.[5] : entry[3]?.[0];
+  const overall = winner != null ? results[modeOf(winner)] : !work ? results[0] :
+    {state:"No fit", bound:"Capacity-bound", reason:"No feasible placement."};
+  return [...results,overall];
 }
 
 function limitSummary(r) {
-  if (!r.prefill) return r.state === "No fit" ? '<div class="limits-line">' + esc(r.reason) + '</div>' : "";
-  return '<div class="limits-line"><span>Prefill <b>' + leading(r.prefill) +
-    '</b></span><span>Decode <b>' + leading(r.decode) + '</b></span></div>';
+  const note = r.metric || r.note;
+  return '<div class="limits-line"><b>' + esc(r.bound) + '</b>' +
+    (note ? '<span>' + esc(note) + '</span>' : '') + '</div>';
 }
 
-const resourceGroup = () => breakdowns[model.selectedIndex];
+const resourceGroup = () => breakdowns[model.selectedIndex].slice(0,3);
 function resourceHeader(r,j) {
   const cfg = r.config;
   let label = "";
@@ -1330,6 +1387,7 @@ byId("resource-tabs").addEventListener("click", event => {
 // diagnostics. Best Overall reuses the winning mode's resource breakdown.
 const resourcePhases = ["prefill","decode","gap"];
 const resourceColumns = [
+  "bound","bound_metric",
   "allocation_note","mac_weights_bytes","mac_kv_bytes","card_image_bytes","pinned_bytes","card_kv_bytes",
   "staging_bytes","read_credits_bytes","cached_experts_per_layer","kv_moved_bytes","cold_fill_s",
   ...axes.map(k => "diagnostic_" + k),
@@ -1338,12 +1396,13 @@ const resourceColumns = [
     ...Object.keys(resourceNames).flatMap(k => [key+"_"+k+"_utilization",key+"_"+k+"_critical_s"])
   ])
 ];
-function resourceFields(i,j,code) {
-  const r = breakdowns[i][j === 3 ? modeOf(code) : j];
-  const m = r?.memory;
-  if (!m) return [r?.reason || "", ...Array(resourceColumns.length-1).fill("")];
+function resourceFields(i,j) {
+  const r = breakdowns[i][j];
+  const m = r.memory;
+  const summary = [r.bound, r.metric || "", r.reason || ""];
+  if (!m) return [...summary, ...Array(resourceColumns.length-summary.length).fill("")];
   const diag = minimum && r.state === "Miss" && r.code;
-  return [r.reason || "", m.mac.a, m.mac.b, m.slc.used, m.dram.a, m.dram.b, m.sram.a, m.sram.b,
+  return [...summary, m.mac.a, m.mac.b, m.slc.used, m.dram.a, m.dram.b, m.sram.a, m.sram.b,
     m.cached, m.moved ?? "", r.fill_s ?? "", ...axes.map(k => diag ? r.config[k] : ""),
     ...resourcePhases.flatMap(key => {
       const p = r[key];
