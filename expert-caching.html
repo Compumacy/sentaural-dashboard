@@ -97,7 +97,6 @@ footer{max-width:1200px;margin:48px auto 0;padding:16px 24px 48px;color:var(--in
   <label>Model<select id="f-model"></select></label>
   <label id="l-replies" hidden>Replies<select id="f-replies"></select></label>
   <label>Task<select id="f-task"></select></label>
-  <label>Matrix shows<select id="f-value"><option value="f">Use of experts</option><option value="r">Reuse at next token</option></select></label>
   <label>Matrix order<select id="f-order"><option value="use">Most used first</option><option value="id">Expert ID</option></select></label>
   <label>Users sharing<select id="f-share"></select></label>
   <label>Cache size, GB<input id="f-gb" type="number" min="0.1" step="0.1"></label>
@@ -168,7 +167,13 @@ function niceTicks(lo, hi, n=5){
   const raw = (hi-lo)/n, p = 10**Math.floor(Math.log10(raw)), s = [1,2,2.5,5,10].map(m=>m*p).find(m=>m>=raw*0.999);
   const out = []; for (let v=Math.ceil(lo/s-1e-9)*s; v<=hi+1e-9; v+=s) out.push(+v.toPrecision(10)); return out;
 }
-function lineChart({x, series, refs=[], xLabel, yLabel, xFmt=String, yFmt=pct, yMin=0, yMax=1, xTicks, log=false, height=300, markX, endLabels=true, width=640, title}){
+// Round numbers between the two ends of a log axis, with room for every label.
+function logTicks(lo, hi){
+  const out = [lo];
+  for (let k=Math.floor(Math.log10(lo));k<=Math.log10(hi);k++) for (const m of [1,2,5]) { const v = +(m*10**k).toPrecision(3); if (v>lo*1.4 && v<hi/1.4) out.push(v); }
+  return [...out, hi];
+}
+function lineChart({x, series, refs=[], xLabel, yLabel, xFmt=String, tickFmt=xFmt, yFmt=pct, yMin=0, yMax=1, xTicks, log=false, height=300, markX, endLabels=true, width=640, title}){
   const L=52, R=endLabels?150:24, T=12, B=44, W=width, H=height;
   const tx = v => log ? Math.log2(v) : v, x0 = tx(x[0]), x1 = tx(x[x.length-1]);
   const X = v => L+(tx(v)-x0)/((x1-x0)||1)*(W-L-R), Y = v => T+(yMax-v)/(yMax-yMin)*(H-T-B);
@@ -178,8 +183,8 @@ function lineChart({x, series, refs=[], xLabel, yLabel, xFmt=String, yFmt=pct, y
     svg.append(sv("text",{x:L-8,y:Y(v)+4,"text-anchor":"end",class:"tick"}, yFmt(v)));
   }
   svg.append(sv("line",{x1:L,x2:W-R,y1:H-B,y2:H-B,stroke:"var(--axis)"}));
-  for (const v of xTicks||x) svg.append(sv("text",{x:X(v),y:H-B+18,"text-anchor":"middle",class:"tick"}, xFmt(v)));
-  svg.append(sv("text",{x:(L+W-R)/2,y:H-6,"text-anchor":"middle"}, xLabel));
+  for (const v of xTicks||x) svg.append(sv("text",{x:X(v),y:H-B+18,"text-anchor":"middle",class:"tick"}, tickFmt(v)));
+  svg.append(sv("text",{x:(L+W-R)/2,y:H-6,"text-anchor":"middle"}, xLabel+(log?", log scale":"")));
   if (yLabel) svg.append(sv("text",{x:L,y:T-2,"text-anchor":"start"}, ""));
   for (const r of refs) {
     svg.append(sv("line",{x1:L,x2:W-R,y1:Y(r.y),y2:Y(r.y),stroke:"var(--ink2)","stroke-width":1.5,"stroke-dasharray":"6 4"}));
@@ -191,7 +196,7 @@ function lineChart({x, series, refs=[], xLabel, yLabel, xFmt=String, yFmt=pct, y
     let d = "", pen = false;
     x.forEach((v,i) => { if (ok(s,i)) { d += (pen?"L":"M")+X(v).toFixed(1)+" "+Y(s.y[i]).toFixed(1); pen = true; } else pen = false; });
     if (s.band) {
-      const up = x.map((v,i)=>`${X(v).toFixed(1)} ${Y(Math.min(yMax,s.band[i][1])).toFixed(1)}`), dn = x.map((v,i)=>`${X(v).toFixed(1)} ${Y(Math.max(yMin,s.band[i][0])).toFixed(1)}`).reverse();
+      const on = x.map((_,i)=>i).filter(i=>s.band[i]), up = on.map(i=>`${X(x[i]).toFixed(1)} ${Y(Math.min(yMax,s.band[i][1])).toFixed(1)}`), dn = on.map(i=>`${X(x[i]).toFixed(1)} ${Y(Math.max(yMin,s.band[i][0])).toFixed(1)}`).reverse();
       svg.append(sv("path",{d:"M"+up.concat(dn).join("L")+"Z",fill:s.color,opacity:.1}));
     }
     svg.append(sv("path",{d,fill:"none",stroke:s.color,"stroke-width":s.dash?1.5:2,"stroke-linejoin":"round","stroke-linecap":"round",...(s.faint?{opacity:.4}:{}),...(s.dash?{"stroke-dasharray":"6 4"}:{})}));
@@ -306,7 +311,7 @@ function mats(d){
 }
 
 /* ---------- filters ---------- */
-const S = {model:Object.keys(DATA)[0], replies:"main", task:"", value:"f", order:"use", share:"1", gb:0, typed:false, format:null};
+const S = {model:Object.keys(DATA)[0], replies:"main", task:"", order:"use", share:"1", gb:0, typed:false, format:null};
 const option = (v,t) => el("option",{value:v},t);
 // The results on show for a model: the main run, or the run with the model's own replies.
 const shown = key => S.replies==="own" ? DATA[key].own : DATA[key];
@@ -329,7 +334,7 @@ function fillFilters(fresh){
   if (!S.gb||(fresh&&!S.typed)) { S.gb = +(F[S.format].pool_gb*.2).toFixed(1); $("f-gb").value = S.gb; }
 }
 $("f-model").replaceChildren(...Object.entries(DATA).map(([k,d])=>option(k,d.name)));
-for (const [id,key,conv] of [["f-model","model",String],["f-replies","replies",String],["f-task","task",String],["f-value","value",String],["f-order","order",String],["f-share","share",String],["f-format","format",String]])
+for (const [id,key,conv] of [["f-model","model",String],["f-replies","replies",String],["f-task","task",String],["f-order","order",String],["f-share","share",String],["f-format","format",String]])
   $(id).addEventListener("change", e => { S[key] = conv(e.target.value); if (["model","replies","format"].includes(key)) fillFilters(key==="model"); render(); });
 let wait = 0;
 $("f-gb").addEventListener("input", e => { const v = parseFloat(e.target.value); clearTimeout(wait); if (v>0 && isFinite(v)) wait = setTimeout(()=>{ S.gb = v; S.typed = true; render(); }, 200); });
@@ -406,11 +411,17 @@ function render(){
   // Older runs tested fewer methods.
   const app = [], notes = [], usable = PRACTICAL.filter(p=>c.policies[p]);
   const section = (to, title, ...cards) => to.push(el("h2",{},title), el("div",{class:"cards"},...cards));
-  const inGB = v => v>=100 ? num(v) : v.toFixed(1), gbTicks = [...new Set([c.budgets[0],.25,.5,.75,1])].map(v=>v*FM.pool_gb);
+  const inGB = v => v>=100 ? num(v) : v.toFixed(v<1?2:1), tickGB = v => v>=100 ? num(v) : String(+v.toFixed(v<1?2:1));
+  // The axis of cache memory is logarithmic, so that small caches get as much room as large ones.
+  const gbAxis = shares => ({log:true, x:shares.map(v=>v*FM.pool_gb), markX:S.gb, xTicks:logTicks(shares[0]*FM.pool_gb,shares[shares.length-1]*FM.pool_gb), xFmt:inGB, tickFmt:tickGB, xLabel:"Cache memory, GB"});
 
   const T = d.by_task;
-  const near = (X, last) => X.map((v,i)=>i).filter(i=>X[i]>=c.budgets[0]-1e-9 && (Math.round(X[i]*100)%5===0 || X[i]<last || c.budgets.includes(X[i])));
-  const grid = near(M.shares,0), fine = T ? near(T.shares,.2) : [];
+  // Tested sizes only. Straight lines between them would look bent on a log axis.
+  const spot = v => M.shares.findIndex(x=>Math.abs(x-v)<1e-9), grid = [...c.budgets,1].map(spot);
+  // Plain LRU for one user, and fixed sets, are known at every percent, also below the smallest tested size.
+  const every = X => X.map((_,i)=>i).filter(i=>X[i]>0 && (X[i]<.2 || Math.round(X[i]*100)%5===0));
+  const fine = T ? every(T.shares) : [], wide = every(d.coverage.pool);
+  const low = S.share==="1" ? wide.map(i=>d.coverage.pool[i]).filter(v=>v<c.budgets[0]-1e-9 && spot(v)>=0) : [];
 
   /* tasks */
   const chosen = Math.max(0, m.groups.findIndex(x=>x.task===(S.task||null))), G = {f:m.f[chosen], r:m.r[chosen]}, group = m.groups[chosen];
@@ -436,7 +447,7 @@ function render(){
     const paired = all.map(k=>DATA[k].own&&DATA[k].own.same_users ? {name:DATA[k].name,F:DATA[k].layout.formats[S.format]||DATA[k].layout.formats[DATA[k].layout.default_format],cut:DATA[k].own.capture&&DATA[k].own.capture.replies?DATA[k].own.capture.cut_replies/DATA[k].own.capture.replies:null,...DATA[k].own.same_users} : null).filter(Boolean);
     section(app, "All models side by side",
       card("w7","Hit rate by share of experts cached",`Best practical method at each size, ${sharing}. A higher line needs a smaller part of the model in the cache.`,
-        ...lineChart({title:"Hit rate by share of experts cached, all models",x:grid.map(i=>M.shares[i]),xTicks:[c.budgets[0],.25,.5,.75,1],xFmt:v=>pct(v),xLabel:"Share of all experts in the cache",height:300,endLabels:false,series:side.map(x=>({name:x.name,color:x.color,y:x.y}))})),
+        ...lineChart({title:"Hit rate by share of experts cached, all models",log:true,x:grid.map(i=>M.shares[i]),xTicks:logTicks(c.budgets[0],1),xFmt:v=>pct(v),xLabel:"Share of all experts in the cache",height:300,endLabels:false,series:side.map(x=>({name:x.name,color:x.color,y:x.y}))})),
       card("w5","Share of experts for 90% hits",`${sharing[0].toUpperCase()+sharing.slice(1)}.`, barList(by(x=>x.top.share),{title:"Share of experts for 90% hits",fmt:v=>pct(v),detail}),
         el("h3",{style:"margin:16px 0 8px"},`Cache memory for 90% hits, ${S.format}`), barList(by(x=>x.top.share*x.F.pool_gb),{title:"Cache memory for 90% hits by model",fmt:v=>inGB(v)+" GB",detail})),
       card("","Cache memory by model",`${sharing[0].toUpperCase()+sharing.slice(1)}, ${S.format}. ${num(d.users_in_all)} users are the same for all models${S.replies==="own"?". The models wrote their own replies":""}.`+(gone.length?` Not recorded this way: ${gone.join(", ")}.`:""),
@@ -461,13 +472,13 @@ function render(){
   /* ---------- figures ---------- */
   section(app, "Hit rate and cache memory",
     card("w6","By users sharing one cache","Best method at each size. The dashed line is your cache size.",
-      ...lineChart({title:"Hit rate by cache memory and users sharing",x:grid.map(i=>M.shares[i]*FM.pool_gb),markX:S.gb,xTicks:gbTicks,xFmt:inGB,xLabel:"Cache memory, GB",endLabels:false,
+      ...lineChart({title:"Hit rate by cache memory and users sharing",...gbAxis(grid.map(i=>M.shares[i])),endLabels:false,
         series:c.sharing.map((n,k)=>({name:who4(n),color:`var(--s${k%6+1})`,y:grid.map(i=>Math.max(...M.practical.map(p=>M.hit[n][p][i])))}))})),
-    card("w6",`By cache method, ${sharing}`,"Tested on chats that were held back. Bands show the 95% range.",
-      ...lineChart({title:"Hit rate by cache memory and method",x:c.budgets.map(b=>b*FM.pool_gb),markX:S.gb,xFmt:inGB,xLabel:"Cache memory, GB",
-        series:[...usable.map(p=>({name:c.policies[p],color:COLORS[p],y:t[p].hit.map(h=>h[0]),band:t[p].hit.map(h=>[h[1],h[2]])})),...["opt","random"].map(p=>({name:c.policies[p],color:COLORS[p],dash:true,y:t[p].hit.map(h=>h[0])}))]})),
+    card("w6",`By cache method, ${sharing}`,"Tested on chats that were held back. Bands show the 95% range."+(low.length?` Below ${inGB(c.budgets[0]*FM.pool_gb)} GB only plain LRU was measured.`:""),
+      ...lineChart({title:"Hit rate by cache memory and method",...gbAxis([...low,...c.budgets]),
+        series:[...usable.map(p=>({name:c.policies[p],color:COLORS[p],y:[...low.map(v=>p==="lru"?M.hit["1"].lru[spot(v)]:null),...t[p].hit.map(h=>h[0])],band:[...low.map(()=>null),...t[p].hit.map(h=>[h[1],h[2]])]})),...["opt","random"].map(p=>({name:c.policies[p],color:COLORS[p],dash:true,y:[...low.map(()=>null),...t[p].hit.map(h=>h[0])]}))]})),
     T ? card("w7",`By task, ${taskHow}`,`${taskRule} The Task menu highlights one line.`,
-      ...lineChart({title:"Hit rate by cache memory and task",x:fine.map(i=>T.shares[i]*FM.pool_gb),markX:S.gb,xTicks:gbTicks,xFmt:inGB,xLabel:"Cache memory, GB",height:320,endLabels:false,
+      ...lineChart({title:"Hit rate by cache memory and task",...gbAxis(fine.map(i=>T.shares[i])),height:320,endLabels:false,
         series:[...T.tasks.map(r=>({name:r.task,color:tint(r.task),faint:group.task&&group.task!==r.task,y:fine.map(i=>r.hit[i])})),{name:"All users",color:"var(--ink2)",dash:true,y:fine.map(i=>T.all[i])}]})) : null,
     T ? card("w5",`Hit rate by task with a ${size} cache`,`All users: ${pct(read(T.shares,T.all,at))}.`+(T.method==="lru"||lruAt==null||at>=1?"":` LRU gives them ${pct(lruAt)}, but this run did not save it by task.`),
       barList(ranked,{title:"Hit rate by task",fmt:v=>pct(v),top:1,detail:r=>[{value:pct(r.value,1),name:"hit rate"},{value:num(r.users),name:"users"}]}),
@@ -486,6 +497,7 @@ function render(){
   const half = typeof gone==="string" ? null : (() => { const k = gone.back.findIndex(v=>v>=.5); if (k<0) return null; if (!k) return 1; const [p,q] = [gone.back[k-1],gone.back[k]], [s,e] = [Math.log(W.after[k-1]),Math.log(W.after[k])]; return Math.exp(s+(e-s)*(.5-p)/(q-p)); })();
   const loads = p => M.shares.map((v,i)=>M.hit[S.share][p][i]==null?null:M.needed_mb[S.share]*scale*(1-M.hit[S.share][p][i]));
   const swaps = lruAt, uses = 1/(1-swaps), R = d.reuse, C = d.coverage, seen = R.overlap.filter(v=>v!=null).length, P = d.coactivation, loop = d.loop;
+  const cliff = C.lru.findIndex(v=>v>=.05);  // the smallest size at which plain LRU works at all
   const rivals = ["lru",...(c.policies.reuse?["reuse"]:[]),"opt"], tested = c.budgets.map(b=>M.shares.findIndex(v=>Math.abs(v-b)<1e-9));
   section(app, "Reuse and loading",
     card("w6","Reuse fades with distance",`Share of the experts a later token needs that are already cached, for one user.`
@@ -500,20 +512,20 @@ function render(){
       ...(typeof gone==="string" ? [] : lineChart({title:"Replaced experts that came back",log:true,x:W.after,xTicks:W.after.filter(v=>!/^3/.test(v)),xFmt:num,xLabel:"Tokens after it was replaced",
         series:[{name:"Came back",end:`Came back ${pct(gone.back[gone.back.length-1])}`,color:"var(--s1)",y:gone.back}],refs:[{name:"At all",y:gone.ever}],height:280}))),
     card("w6","Fixed set or moving cache","Share of expert reads served from memory. Fixed sets are the best possible in hindsight.",
-      ...lineChart({title:"Coverage",x:C.pool.map(v=>v*FM.pool_gb),markX:S.gb,xTicks:[0,.25,.5,.75,1].map(v=>v*FM.pool_gb),xFmt:inGB,xLabel:"Cache memory, GB",series:[{name:"Fixed set, one user",color:"var(--s1)",y:C.one_user},{name:"Fixed set, all users",color:"var(--s2)",y:C.all_users},{name:"LRU, one user",color:"var(--s3)",y:C.lru}],height:280})),
+      ...lineChart({title:"Coverage",...gbAxis(wide.map(i=>C.pool[i])),series:[{name:"Fixed set, one user",color:"var(--s1)",y:wide.map(i=>C.one_user[i])},{name:"Fixed set, all users",color:"var(--s2)",y:wide.map(i=>C.all_users[i])},{name:"LRU, one user",color:"var(--s3)",y:wide.map(i=>C.lru[i])}],height:280})),
     card("w6",`MB loaded per token with a ${size} cache`,`Expert format: ${S.format}, ${sharing}. Shorter is better.`,
       barList([...usable,"opt","random"].filter(p=>hitAt(p)!=null).map(p=>({name:c.policies[p],value:mbOf(p),p})).sort((a,b)=>a.value-b.value),{title:"MB loaded per token",fmt:sig,detail:r=>[{value:sig(r.value)+" MB",name:"loaded per token"},{value:pct(hitAt(r.p),1),name:"hit rate"}]}),
       more([{name:"Policy",get:p=>c.policies[p]},{name:"Hit rate",num:true,get:p=>pct(hitAt(p),1)},{name:"MB per token",num:true,get:p=>sig(mbOf(p))}], [...usable,"opt","random"].filter(p=>hitAt(p)!=null)),
       small ? el("p",{class:"sub",style:"margin-top:10px"},"Methods that were not tested at such a small size are left out.") : null),
     card("w6",`MB loaded per token by cache memory`,`${sharing[0].toUpperCase()+sharing.slice(1)}. The gap to perfect knowledge is the most a better method can save.`,
-      ...lineChart({title:"MB loaded per token by cache memory",x:tested.map(i=>M.shares[i]*FM.pool_gb),markX:S.gb,xTicks:c.budgets.map(v=>v*FM.pool_gb),xFmt:inGB,xLabel:"Cache memory, GB",yFmt:v=>num(v),yMax:Math.max(...rivals.flatMap(p=>tested.map(i=>loads(p)[i]||0)))*1.05,height:280,
+      ...lineChart({title:"MB loaded per token by cache memory",...gbAxis(c.budgets),yFmt:v=>num(v),yMax:Math.max(...rivals.flatMap(p=>tested.map(i=>loads(p)[i]||0)))*1.05,height:280,
         series:rivals.map(p=>({name:c.policies[p],color:COLORS[p],dash:p==="opt",y:tested.map(i=>loads(p)[i])}))})),
     card("w6","Experts of the next layer found in advance",`Guessed from the experts of the current layer, on ${num(P.tokens_tested)} held out tokens.`,
       ...lineChart({title:"Prefetch recall",x:P.guesses,log:true,xLabel:"Experts loaded ahead per layer",height:280,series:[{name:"From this layer",color:"var(--s1)",y:P.recall},{name:"Most used only",color:"var(--s2)",y:P.baseline}]})));
 
-  const A = S.value==="f" ? G.f : G.r, sorted = key => Array.from({length:N},(_,l)=>{ const o = Array.from({length:E},(_,e)=>e); if (S.order==="use") o.sort((a,b)=>key(l*E+a,l*E+b)); return o; });
+  const sorted = key => Array.from({length:N},(_,l)=>{ const o = Array.from({length:E},(_,e)=>e); if (S.order==="use") o.sort((a,b)=>key(l*E+a,l*E+b)); return o; });
   const order = sorted((a,b)=>G.f[b]-G.f[a]), po = sorted((a,b)=>m.p[b]-m.p[a]||m.f[0][b]-m.f[0][a]);
-  const vals = A.filter(x=>x!=null).sort((a,b)=>a-b), top = S.value==="f" ? Math.max(vals[Math.floor(vals.length*.995)]||0, 1e-6) : 1, cell = Math.max(8, Math.min(16, 420/N));
+  const vals = G.f.filter(x=>x!=null).sort((a,b)=>a-b), top = Math.max(vals[Math.floor(vals.length*.995)]||0, 1e-6), cell = Math.max(8, Math.min(16, 420/N));
   const ticks = Array.from({length:N},(_,l)=>l).filter(l=>l%5===0||l===N-1&&N%5>2).map(l=>({at:l,name:"L"+ids[l]}));
   const ends = (a,b) => el("div",{class:"xcap"}, el("span",{},S.order==="use"?a:"Expert 0"), el("span",{},S.order==="use"?b:"Expert "+(E-1)));
   const topRows = Array.from({length:N*E},(_,i)=>i).sort((a,b)=>G.f[b]-G.f[a]).slice(0,200).map(i=>({layer:ids[Math.floor(i/E)],expert:i%E,f:G.f[i],r:G.r[i],p:m.p[i]}));
@@ -522,9 +534,9 @@ function render(){
   const ecols = [{name:"Expert",keep:true,get:name},{name:looped?"Tokens using it, all passes":"Tokens using it",num:true,get:r=>pct(r.f,1)},{name:"Reused next token",num:true,get:r=>pct(r.r)},{name:"Users with it in top 25%",num:true,get:r=>pct(r.p)}];
   const K = d.correlation, lo = rgb(css("--s1")), hiC = rgb(dark.matches?"#eb6263":"#ec4647"), md = rgb(css("--mid"));
   section(app, "Which experts are used",
-    card("w6", `${S.value==="f"?"Use of every expert":"Reuse of every expert"}: ${who}`, S.value==="f" ? `Share of tokens that pick the expert.${looped?" Looped layers count every pass, so a value can pass 100%.":""}` : "Chance that an expert used at one token is used again at the next.",
-      el("div",{class:"legend"}, el("span",{},"0%",rampBar(),S.value==="f"?pct(top)+" or more":"100%")),
-      heatmap({rows:N,cols:E,cell,yTicks:ticks,title:"Expert matrix",value:(l,x)=>A[l*E+order[l][x]],color:v=>v==null?md:rampColor(v/top),
+    card("w6", `Use of every expert: ${who}`, `Share of tokens that pick the expert.${looped?" Looped layers count every pass, so a value can pass 100%.":""}`,
+      el("div",{class:"legend"}, el("span",{},"0%",rampBar(),pct(top)+" or more")),
+      heatmap({rows:N,cols:E,cell,yTicks:ticks,title:"Expert matrix",value:(l,x)=>G.f[l*E+order[l][x]],color:v=>v==null?md:rampColor(v/top),
         label:(l,x)=>{ const i = l*E+order[l][x]; return {title:`Layer ${ids[l]}, expert ${order[l][x]}`,rows:[{value:pct(G.f[i],1),name:"of tokens use it"},{value:pct(G.r[i]),name:"chance it is used again at the next token"},{value:pct(m.p[i]),name:"of users have it in their top 25%"}]}; }}),
       ends("Most used in the layer","Least used"), more(ecols, topRows, "Table view, top 200")),
     card("w6","Share of users who have each expert in their top 25%","All users. Cells near the 100% end are shared by nearly everyone.",
@@ -583,6 +595,7 @@ function render(){
       T && ["Which task needs the most cache?",(ranked.length>1?`${last.task}. With ${size} it reaches ${pct(last.value)}, and ${first.task} reaches ${pct(first.value)}. Tasks with a lower line spread their reads over more experts. `:"")
         +(T.method==="lru" ? "The lines are LRU caches of one user, averaged over the users of a task."
           : `The lines keep each user's own most used experts and never swap them. This run did not save LRU by task.${lruAt==null?"":` For all users together LRU gives ${pct(lruAt)} at ${size}, against ${pct(read(T.shares,T.all,at))} for the fixed set.`}`)+` Small groups are less certain.`],
+      cliff>0 && ["What happens in a very small cache?",`A token goes through all layers before the next one starts. An LRU cache that cannot hold most of what one token needs drops each expert before the next token can use it. Here plain LRU gives almost no hits below ${inGB(C.pool[cliff]*FM.pool_gb)} GB, which is ${pct(C.pool[cliff])} of the experts. A fixed set shrinks evenly, so it is the better choice below that size.${looped?" Looped layers repeat some experts within one token, which gives LRU a few hits early.":""}`],
       ["Why does reuse fade with distance?",`The fading line keeps only the experts of one token, at most ${L.visits*L.topk}, and never swaps them. The flat line is a ${size} cache with ${num(fits())} experts that drops the one unused the longest for each new one (LRU). A new expert then serves later tokens too, so it stays flat. By chance means two unrelated tokens of the same user.`],
       ["Does a replaced expert come back?",(typeof gone==="string" ? "" : `Yes, ${pct(gone.ever)} do with ${size}, within the ${num(W.window)} reply tokens looked at for each user. `)
         +"So the question is not whether it returns, but how soon. "
