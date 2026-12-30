@@ -170,6 +170,26 @@ figcaption small { display: block; margin-top: 1.6em; }
 .talk .foot { font-size: clamp(1.25rem, 1.7vw, 1.9rem); align-items: center; }
 
 footer { padding: 0 var(--edge) 28px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .6em 2em; font-size: 1rem; }
+footer a { text-underline-offset: .25em; }
+
+/* ---------- the privacy page and the page not found ---------- */
+
+.page { min-height: 100svh; display: flex; flex-direction: column; }
+.page main { flex: 1; padding: clamp(130px, 13vw, 200px) var(--edge) var(--gap); }
+.page h1 { font-size: clamp(3.1rem, 8.6vw, 9rem); line-height: 1; margin: 0 0 0 -.045em; max-width: 8em; white-space: normal; }
+.text { max-width: 35em; margin: clamp(48px, 6vw, 96px) 0 0 auto; }
+.text h2 { font-size: clamp(1.7rem, 2.5vw, 2.7rem); font-weight: 400; letter-spacing: -.03em; line-height: 1.1; margin: 1.7em 0 .5em; max-width: none; }
+.text p + p { margin-top: .9em; }
+.text a { text-underline-offset: .2em; }
+.text strong { font-weight: 600; }
+.text .lead { font-size: clamp(1.5rem, 2.4vw, 2.6rem); font-weight: 300; letter-spacing: -.02em; line-height: 1.25; }
+.text .date { margin-top: 2.4em; }
+
+.lost main { display: flex; flex-direction: column; justify-content: space-between; gap: 56px; padding-bottom: 0; }
+.lost main p { max-width: 25em; margin: 1.3em 0 1.6em; }
+.astray { width: calc(100% + 2 * var(--edge)); margin: 0 calc(-1 * var(--edge)); height: clamp(240px, 38svh, 460px); fill: none; stroke: var(--line); stroke-width: 1.8; }
+.astray .mine { stroke: var(--ink); stroke-width: 5; stroke-linecap: round; }
+.astray circle { fill: var(--ink); stroke: none; }
 
 /* ---------- tablets ---------- */
 
