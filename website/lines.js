@@ -167,7 +167,7 @@
 
   // A drawing made of ridges, with straight lines parting around it.
   // Only the centaur takes on the visitor's movement, at half its strength.
-  const GIVE = { centaur: .5, machine: 0, community: 0 };
+  const GIVE = { centaur: .5, machine: 0, community: 0, places: 0 };
   const drawShape = (v, grown) => {
     const { ctx } = v, s = SHAPES[v.shape], hold = GIVE[v.shape];
     ctx.lineWidth = v.thin / v.unit; ctx.strokeStyle = v.c.line;

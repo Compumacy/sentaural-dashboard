@@ -55,6 +55,7 @@ ul, ol { list-style: none; }
 .still .fixed { display: block; }
 .still canvas, .still .yours, .still [data-hint], .still .prints svg:nth-of-type(n + 25) { display: none; }
 .still .stages ol { align-items: end; }
+.still .afford { grid-template-columns: 1fr; }
 
 h1, h2 { font-weight: 300; letter-spacing: -.045em; line-height: 1; text-wrap: balance; }
 h2 { font-size: clamp(3.1rem, 8.6vw, 9rem); max-width: 8em; margin-left: -.045em; }
@@ -151,6 +152,17 @@ figcaption small { display: block; margin-top: 1.6em; }
 .time .along b { margin-right: auto; font-size: clamp(1rem, 1.35vw, 1.45rem); font-weight: 500; }
 .arrow { width: 1.9em; fill: none; stroke: currentColor; stroke-width: 1.6; flex: none; }
 
+/* ---------- affordable ---------- */
+
+.afford { display: grid; grid-template-columns: 1fr 1.15fr; padding-top: 0; padding-bottom: 0; padding-right: 0; overflow: hidden; }
+.afford .words { display: block; padding: var(--gap) clamp(24px, 4vw, 72px) var(--gap) 0; }
+.afford canvas { width: 100%; height: 0; min-height: 100%; -webkit-mask-image: linear-gradient(270deg, #000 92%, transparent); mask-image: linear-gradient(270deg, #000 92%, transparent); }
+.afford h2 { font-size: clamp(3.1rem, 7vw, 8.6rem); }
+.afford .lead { text-wrap: balance; margin-top: 1.5em; max-width: 21em; font-size: clamp(1.3rem, 1.9vw, 2.1rem); line-height: 1.32; letter-spacing: -.01em; }
+.afford dl { display: grid; grid-template-columns: 1fr 1fr; gap: 1.6em clamp(24px, 3vw, 56px); margin-top: clamp(40px, 4.4vw, 80px); max-width: 38em; }
+dt { font-size: clamp(1.45rem, 1.8vw, 2rem); letter-spacing: -.02em; line-height: 1.15; }
+dd { margin-top: .5em; text-wrap: pretty; }
+
 /* ---------- yours ---------- */
 
 .yours { --paper: var(--plum); --ink: var(--lilac); --field: var(--plum); --line: #7d3a6c; --known: var(--tangerine); --ridge: var(--lilac); --groove: var(--plum); --touched: var(--tangerine); display: grid; grid-template-columns: 1.15fr 1fr; padding-top: 0; padding-bottom: 0; padding-left: 0; overflow: hidden; }
@@ -197,6 +209,7 @@ footer a { text-underline-offset: .25em; }
   .act { flex-direction: column; align-items: flex-end; text-align: right; }
   .act small { white-space: nowrap; }
   .field b { font-size: .85rem; padding: .35em .75em .42em; }
+  .afford dl { grid-template-columns: 1fr; }
   .map b:nth-of-type(1) { margin-top: 2.1em; }
   .map b:nth-of-type(2) { margin-top: 3em; }
   .map b:nth-of-type(3) { margin-left: -1.8em; }
@@ -238,6 +251,11 @@ footer a { text-underline-offset: .25em; }
   .up { writing-mode: horizontal-tb; transform: none; }
   .up .arrow { transform: rotate(-90deg); }
   .field .bare { top: 14%; }
+
+  .afford { grid-template-columns: 1fr; padding-left: 0; }
+  .afford .words { padding: var(--gap) var(--edge) 40px; }
+  .afford h2 { font-size: 13.6vw; }
+  .afford canvas { height: 104vw; min-height: 0; -webkit-mask-image: none; mask-image: none; }
 
   .yours { grid-template-columns: 1fr; padding-right: 0; }
   .yours canvas { height: 104vw; min-height: 0; -webkit-mask-image: none; mask-image: none; }
