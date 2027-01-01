@@ -452,7 +452,7 @@
     x.fillStyle = ink; x.font = '500 88px Flex, sans-serif';
     x.fillText('Sentaural', 285, 2276);
     x.font = '400 48px Flex, sans-serif'; x.textAlign = 'right';
-    x.fillText('AI that becomes yours', w - 114, 2276);
+    x.fillText('AI that is yours to grow', w - 114, 2276);
     c.toBlob((blob) => {
       if (!blob) return say('Your browser could not make the picture.');
       const a = document.createElement('a');
